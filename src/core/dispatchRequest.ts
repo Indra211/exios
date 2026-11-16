@@ -1,0 +1,102 @@
+import { CanceledError, ExiosError, isExiosError } from "../errors/ExiosError";
+import { performAttempt } from "../fetch/performAttempt";
+import {
+  type BreakerRegistry,
+  defaultIsFailure,
+  type Ticket,
+} from "../resilience/breaker";
+import { runWithRetry } from "../resilience/retry";
+import type { ExiosResponse, InternalConfig } from "../types";
+import { buildFullPath } from "./buildURL";
+
+/**
+ * Default breaker key: origin of the final URL. Relative and protocol-relative URLs resolve against
+ * `location` (browsers); never throws on unparseable URLs (falls back to the raw string).
+ */
+export function defaultBreakerKey(config: InternalConfig): string {
+  const full = buildFullPath(
+    config.baseURL,
+    config.url,
+    config.allowAbsoluteUrls,
+  );
+  try {
+    return new URL(
+      full,
+      (globalThis as { location?: { href?: string } }).location?.href,
+    ).origin;
+  } catch {
+    return full;
+  }
+}
+
+/** Breaker gate → retry loop → single attempts → validateStatus. */
+export async function dispatchRequest(
+  config: InternalConfig,
+  registry: BreakerRegistry,
+): Promise<ExiosResponse> {
+  if (config.signal?.aborted) throw new CanceledError("canceled", config);
+
+  const bcfg = config.breaker;
+  const breaker =
+    bcfg === false
+      ? null
+      : registry.get(bcfg.key ? bcfg.key(config) : defaultBreakerKey(config));
+  const ticket: Ticket | undefined = breaker?.acquire(config); // CircuitOpenError propagates (meta.attempts 0)
+
+  let attempts = 0;
+  try {
+    let result: Awaited<ReturnType<typeof runWithRetry>>;
+    try {
+      result = await runWithRetry(
+        () => {
+          attempts++;
+          return performAttempt(config);
+        },
+        ticket?.probe ? false : config.retry, // half-open probes get exactly one attempt
+        config,
+        {
+          signal: config.signal,
+          beforeRetry:
+            breaker && ticket ? () => breaker.check(ticket) : undefined,
+        },
+      );
+    } catch (e) {
+      // CanceledError from the backoff sleep or CircuitOpenError from beforeRetry: released in finally.
+      if (isExiosError(e)) {
+        e.config ??= config;
+        e.meta.attempts = attempts;
+      }
+      throw e;
+    }
+
+    const { outcome } = result;
+    attempts = result.attempts;
+    if (outcome.error) outcome.error.meta.attempts = attempts;
+    if (outcome.error?.code === ExiosError.ERR_CANCELED) throw outcome.error; // cancellations are never recorded
+
+    if (breaker && ticket && bcfg)
+      breaker.record(ticket, (bcfg.isFailure ?? defaultIsFailure)(outcome));
+
+    if (outcome.error) throw outcome.error;
+    const response = outcome.response!;
+    response.meta.attempts = attempts;
+    const { status } = response;
+    if (config.validateStatus && !config.validateStatus(status)) {
+      const err = new ExiosError(
+        "Request failed with status code " + status,
+        status >= 500
+          ? ExiosError.ERR_BAD_RESPONSE
+          : ExiosError.ERR_BAD_REQUEST,
+        config,
+        response.request,
+        response,
+      );
+      err.meta.attempts = attempts;
+      throw err;
+    }
+    return response;
+  } finally {
+    // No-op after record(); otherwise frees a probe slot so it can never leak.
+    if (breaker && ticket) breaker.release(ticket);
+  }
+}
