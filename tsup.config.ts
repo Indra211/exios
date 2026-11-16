@@ -2,7 +2,7 @@ import { writeFile } from 'node:fs/promises';
 import { defineConfig } from 'tsup';
 
 // CJS typings: `export =` the callable instance, with every public type in a merged namespace, so
-// both `require('exios').get(...)` and `require('exios').default.get(...)` type-check.
+// both `require('@indra211/exios').get(...)` and `require('@indra211/exios').default.get(...)` type-check.
 // name -> generic parameters (declaration, use). Classes are listed for their instance types; their
 // values are properties of the instance.
 const TYPE_EXPORTS: Record<string, [string, string]> = {

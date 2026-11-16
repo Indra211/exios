@@ -7,39 +7,44 @@ Retry and the breaker are **on by default** for the default instance and for eve
 ## Install
 
 ```sh
-npm install exios
+npm install @indra211/exios
 ```
 
-CommonJS works too: `require('exios')` returns the default instance itself, so `const exios = require('exios'); exios.get(...)` works, and named exports are available as properties (`require('exios').create`, `.CircuitOpenError`, ...). `require('exios').default` is the same instance.
+CommonJS works too: `require('@indra211/exios')` returns the default instance itself, so `const exios = require('@indra211/exios'); exios.get(...)` works, and named exports are available as properties (`require('@indra211/exios').create`, `.CircuitOpenError`, ...). `require('@indra211/exios').default` is the same instance.
 
 ## Quick start
 
 ```ts
-import exios, { create, isExiosError, isCancel, CircuitOpenError } from 'exios';
+import exios, { create, isExiosError, isCancel, CircuitOpenError } from "@indra211/exios";
 
-const { data } = await exios.get<{ id: number }>('https://api.example.com/users/1', {
-  params: { expand: 'team' },
-});
+const { data } = await exios.get<{ id: number }>(
+  "https://api.example.com/users/1",
+  {
+    params: { expand: "team" },
+  },
+);
 
 const api = exios.create({
-  baseURL: 'https://api.example.com',
+  baseURL: "https://api.example.com",
   timeout: 5000,
   retry: { retries: 2, baseDelayMs: 200 },
   breaker: { failureThreshold: 5, resetTimeoutMs: 10_000 },
 });
 
 api.interceptors.request.use((config) => {
-  config.headers.authorization = 'Bearer ...';
+  config.headers.authorization = "Bearer ...";
   return config;
 });
 
 try {
-  const res = await api.post('/orders', { sku: 'a1' });
+  const res = await api.post("/orders", { sku: "a1" });
   console.log(res.status, res.meta.attempts);
 } catch (err) {
-  if (err instanceof CircuitOpenError) console.log('circuit open for', err.origin, 'until', err.retryAt);
-  else if (isCancel(err)) console.log('canceled');
-  else if (isExiosError(err)) console.log(err.code, err.status, err.meta?.attempts);
+  if (err instanceof CircuitOpenError)
+    console.log("circuit open for", err.origin, "until", err.retryAt);
+  else if (isCancel(err)) console.log("canceled");
+  else if (isExiosError(err))
+    console.log(err.code, err.status, err.meta?.attempts);
 }
 ```
 
@@ -49,7 +54,7 @@ The API surface matches axios: `exios(config)`, `exios(url, config)`, `exios.req
 
 ## Migrating from axios
 
-1. Swap the import: `import axios from 'axios'` becomes `import exios from 'exios'`. Named helpers: `isExiosError` (was `isAxiosError`), `isCancel`, `ExiosError`, `CanceledError`, `toFormData`, `mergeConfig`.
+1. Swap the import: `import axios from 'axios'` becomes `import exios from '@indra211/exios'`. Named helpers: `isExiosError` (was `isAxiosError`), `isCancel`, `ExiosError`, `CanceledError`, `toFormData`, `mergeConfig`.
 2. Replace `CancelToken` with `AbortSignal`: pass `signal: controller.signal`. `CancelToken` is not implemented.
 3. Error codes are the axios strings (`ERR_BAD_REQUEST`, `ERR_BAD_RESPONSE`, `ERR_NETWORK`, `ECONNABORTED`, `ETIMEDOUT`, `ERR_CANCELED`, `ERR_BAD_OPTION_VALUE`) plus the new `ERR_CIRCUIT_OPEN`.
 4. The number of attempts made is `response.meta.attempts` (and `error.meta.attempts`). A request rejected by an open circuit has `attempts: 0`.
@@ -62,20 +67,20 @@ The API surface matches axios: `exios(config)`, `exios(url, config)`, `exios.req
 
 `retry` is `false` or an options object. Defaults:
 
-| Option | Default | Meaning |
-|---|---|---|
-| `retries` | `3` | Retries after the first attempt (up to 4 attempts) |
-| `methods` | `['get','head','options','put','delete']` | Methods that may be retried (also gates retries after network errors) |
-| `statusCodes` | `[408, 429, 500, 502, 503, 504]` | Response statuses that trigger a retry |
-| `retryOnNetworkError` | `true` | Retry `ERR_NETWORK` and timeouts |
-| `baseDelayMs` | `300` | Delay before the first retry |
-| `maxDelayMs` | `30000` | Cap on any delay (including `Retry-After`) |
-| `factor` | `2` | Backoff multiplier: delay n = `min(maxDelayMs, baseDelayMs * factor^(n-1))` |
-| `jitter` | `'full'` | `'full'` picks `random(0, delay)`; `'none'` uses the exact delay |
-| `respectRetryAfter` | `true` | `Retry-After` (seconds or HTTP date) replaces the computed delay, capped at `maxDelayMs` |
-| `maxElapsedMs` | none | Optional time budget for the retry sequence: no new attempt starts if its delay would exceed the budget (an attempt already in flight is not cut short; use `timeout` for that) |
-| `shouldRetry` | none | `({ error?, response?, attempt, config }) => boolean \| Promise<boolean>` |
-| `onRetry` | none | `({ error?, response?, attempt, delayMs }) => void`, called before each backoff sleep |
+| Option                | Default                                   | Meaning                                                                                                                                                                         |
+| --------------------- | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `retries`             | `3`                                       | Retries after the first attempt (up to 4 attempts)                                                                                                                              |
+| `methods`             | `['get','head','options','put','delete']` | Methods that may be retried (also gates retries after network errors)                                                                                                           |
+| `statusCodes`         | `[408, 429, 500, 502, 503, 504]`          | Response statuses that trigger a retry                                                                                                                                          |
+| `retryOnNetworkError` | `true`                                    | Retry `ERR_NETWORK` and timeouts                                                                                                                                                |
+| `baseDelayMs`         | `300`                                     | Delay before the first retry                                                                                                                                                    |
+| `maxDelayMs`          | `30000`                                   | Cap on any delay (including `Retry-After`)                                                                                                                                      |
+| `factor`              | `2`                                       | Backoff multiplier: delay n = `min(maxDelayMs, baseDelayMs * factor^(n-1))`                                                                                                     |
+| `jitter`              | `'full'`                                  | `'full'` picks `random(0, delay)`; `'none'` uses the exact delay                                                                                                                |
+| `respectRetryAfter`   | `true`                                    | `Retry-After` (seconds or HTTP date) replaces the computed delay, capped at `maxDelayMs`                                                                                        |
+| `maxElapsedMs`        | none                                      | Optional time budget for the retry sequence: no new attempt starts if its delay would exceed the budget (an attempt already in flight is not cut short; use `timeout` for that) |
+| `shouldRetry`         | none                                      | `({ error?, response?, attempt, config }) => boolean \| Promise<boolean>`                                                                                                       |
+| `onRetry`             | none                                      | `({ error?, response?, attempt, delayMs }) => void`, called before each backoff sleep                                                                                           |
 
 `timeout` applies per attempt. Aborting `signal` cancels the whole sequence immediately, including a pending backoff sleep.
 
@@ -87,18 +92,18 @@ All numeric options are validated when a request is made: `retries`, `baseDelayM
 
 There is one breaker per origin (`protocol//host:port`) per instance, kept in memory. States: closed, then open after the failure threshold, then half-open after `resetTimeoutMs`; probe success closes it, probe failure re-opens it. Requests rejected while open fail immediately with `CircuitOpenError` (`code: 'ERR_CIRCUIT_OPEN'`, with `origin` and `retryAt`).
 
-| Option | Default | Meaning |
-|---|---|---|
-| `failureThreshold` | `5` | Consecutive failures that open the circuit |
-| `windowMs` | none | If set, rolling-window mode: the failure *rate* is used and `failureThreshold` is ignored |
-| `minRequests` | `10` | Minimum samples in the window before the rate applies |
-| `failureRateThreshold` | `0.5` | Failure rate that opens the circuit (window mode) |
-| `resetTimeoutMs` | `30000` | Time open before moving to half-open |
-| `halfOpenMaxRequests` | `1` | Concurrent probes allowed in half-open |
-| `successThreshold` | `1` | Probe successes needed to close |
-| `isFailure` | network error, timeout, 5xx, 429 | `({ error?, response? }) => boolean` (also settable per request) |
-| `key` | origin of the final URL | `(config) => string` (also settable per request) |
-| `onStateChange` | none | `(key, from, to) => void` |
+| Option                 | Default                          | Meaning                                                                                   |
+| ---------------------- | -------------------------------- | ----------------------------------------------------------------------------------------- |
+| `failureThreshold`     | `5`                              | Consecutive failures that open the circuit                                                |
+| `windowMs`             | none                             | If set, rolling-window mode: the failure _rate_ is used and `failureThreshold` is ignored |
+| `minRequests`          | `10`                             | Minimum samples in the window before the rate applies                                     |
+| `failureRateThreshold` | `0.5`                            | Failure rate that opens the circuit (window mode)                                         |
+| `resetTimeoutMs`       | `30000`                          | Time open before moving to half-open                                                      |
+| `halfOpenMaxRequests`  | `1`                              | Concurrent probes allowed in half-open                                                    |
+| `successThreshold`     | `1`                              | Probe successes needed to close                                                           |
+| `isFailure`            | network error, timeout, 5xx, 429 | `({ error?, response? }) => boolean` (also settable per request)                          |
+| `key`                  | origin of the final URL          | `(config) => string` (also settable per request)                                          |
+| `onStateChange`        | none                             | `(key, from, to) => void`                                                                 |
 
 Introspect with `api.breaker.state(origin)` and reset with `api.breaker.reset(origin?)`. 4xx responses other than 408/429 are not failures, and cancellations never count.
 
