@@ -1,5 +1,8 @@
 import { CanceledError, ExiosError, isExiosError } from "../errors/ExiosError";
 import { resolveAdapter } from "../adapters/registry";
+import { abortError } from "../adapters/shared";
+import { combineSignals } from "../adapters/signals";
+import type { CancelToken } from "../cancel/CancelToken";
 import {
   type BreakerRegistry,
   defaultIsFailure,
@@ -34,7 +37,25 @@ export async function dispatchRequest(
   config: InternalConfig,
   registry: BreakerRegistry,
 ): Promise<ExiosResponse> {
-  if (config.signal?.aborted) throw new CanceledError("canceled", config);
+  // cancelToken joins the user's signal once per logical request: every attempt, the retry sleep
+  // and the breaker release path then see it.
+  const token = config.cancelToken as CancelToken | undefined;
+  if (token) {
+    if (token.reason) {
+      token.reason.config ??= config;
+      throw token.reason;
+    }
+    const joined = combineSignals(config.signal, token.toAbortSignal());
+    try {
+      return await dispatchRequest({ ...config, signal: joined.signal, cancelToken: undefined }, registry);
+    } catch (e) {
+      if (isExiosError(e)) e.config ??= config;
+      throw e;
+    } finally {
+      joined.cleanup();
+    }
+  }
+  if (config.signal?.aborted) throw abortError(config.signal, config);
 
   const bcfg = config.breaker;
   const breaker =

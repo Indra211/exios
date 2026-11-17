@@ -6,6 +6,12 @@ import { defineConfig } from 'tsup';
 // name -> generic parameters (declaration, use). Classes are listed for their instance types; their
 // values are properties of the instance.
 const TYPE_EXPORTS: Record<string, [string, string]> = {
+  AdapterConfig: ['', ''],
+  AdapterFn: ['', ''],
+  AdapterName: ['', ''],
+  CancelToken: ['', ''],
+  CancelTokenSource: ['', ''],
+  Canceler: ['', ''],
   BreakerConfig: ['', ''],
   BreakerState: ['', ''],
   CanceledError: ['<T = any, D = any>', '<T, D>'],
@@ -26,6 +32,7 @@ const TYPE_EXPORTS: Record<string, [string, string]> = {
   Method: ['', ''],
   Outcome: ['', ''],
   ProgressEvent: ['', ''],
+  ProxyConfig: ['', ''],
   RawHeaders: ['', ''],
   RequestBreakerOverride: ['', ''],
   ResponseType: ['', ''],

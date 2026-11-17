@@ -1,11 +1,11 @@
-import { CanceledError, ExiosError, isExiosError } from "../errors/ExiosError";
+import { ExiosError, isExiosError } from "../errors/ExiosError";
 import type {
   ExiosResponse,
   InternalConfig,
   Outcome,
   RetryConfig,
 } from "../types";
-import { cancelBody } from "../adapters/shared";
+import { abortError, cancelBody } from "../adapters/shared";
 import { computeDelay, parseRetryAfter } from "./backoff";
 
 export const NEVER_RETRY = new Set([
@@ -31,10 +31,10 @@ export function defaultShouldRetry(
 
 export function defaultSleep(ms: number, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
-    if (signal?.aborted) return reject(new CanceledError());
+    if (signal?.aborted) return reject(abortError(signal));
     const onAbort = () => {
       clearTimeout(timer);
-      reject(new CanceledError());
+      reject(abortError(signal));
     };
     const timer = setTimeout(() => {
       signal?.removeEventListener("abort", onAbort);
@@ -115,7 +115,7 @@ export async function runWithRetry(
     }
     // This attempt is discarded: release an unconsumed stream body (responseType 'stream').
     cancelBody(outcome.response?.data);
-    if (hooks.signal?.aborted) throw new CanceledError();
+    if (hooks.signal?.aborted) throw abortError(hooks.signal);
     cfg.onRetry?.({ ...outcome, attempt: attempts, delayMs: delay });
     await sleep(delay, hooks.signal);
     hooks.beforeRetry?.();

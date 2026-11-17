@@ -1,7 +1,7 @@
 // Pieces every adapter shares, so xhr / http / fetch build identical requests and responses.
 import { buildFullPath, buildURL } from "../core/buildURL";
 import { runTransforms } from "../core/transforms";
-import { ExiosError } from "../errors/ExiosError";
+import { CanceledError, ExiosError } from "../errors/ExiosError";
 import type { ExiosResponse, InternalConfig, ProgressEvent } from "../types";
 
 export interface PreparedRequest {
@@ -193,4 +193,19 @@ export function cancelBody(data: unknown): void {
   } catch {
     // already closed
   }
+}
+
+/** The error for a user abort: the signal's own CanceledError reason (CancelToken message) or a generic one. */
+export function abortError(
+  signal: AbortSignal | undefined,
+  config?: InternalConfig,
+  request?: any,
+): CanceledError {
+  const r = signal?.reason;
+  if (r instanceof CanceledError) {
+    r.config ??= config;
+    r.request ??= request;
+    return r;
+  }
+  return new CanceledError("canceled", config, request);
 }

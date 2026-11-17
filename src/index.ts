@@ -1,4 +1,5 @@
 import { registerFetchAdapter } from "./adapters/fetch/register";
+import { CancelToken } from "./cancel/CancelToken";
 import { createDefaults } from "./core/defaults";
 import { createInstance, type ExiosStatic } from "./core/Exios";
 import { mergeConfig } from "./core/mergeConfig";
@@ -14,6 +15,7 @@ import {
 registerFetchAdapter();
 
 const statics = {
+  CancelToken,
   ExiosError,
   CanceledError,
   CircuitOpenError,
@@ -32,6 +34,7 @@ const exios = Object.assign(
 
 export const create = exios.create;
 export {
+  CancelToken,
   CanceledError,
   CircuitOpenError,
   ExiosError,
@@ -47,6 +50,9 @@ export type {
   InterceptorOptions,
 } from "./core/InterceptorManager";
 export type {
+  AdapterConfig,
+  AdapterFn,
+  AdapterName,
   BreakerConfig,
   BreakerState,
   ExiosDefaults,
@@ -58,10 +64,12 @@ export type {
   Method,
   Outcome,
   ProgressEvent,
+  ProxyConfig,
   RawHeaders,
   RequestBreakerOverride,
   ResponseType,
   RetryConfig,
   Transformer,
 } from "./types";
+export type { Canceler, CancelTokenSource } from "./cancel/CancelToken";
 export default exios;

@@ -1,7 +1,7 @@
 import { headersToObject } from "../../core/headers";
-import { CanceledError, ExiosError } from "../../errors/ExiosError";
+import { ExiosError } from "../../errors/ExiosError";
 import type { ExiosResponse, InternalConfig, ProgressEvent } from "../../types";
-import { finishResponse, prepareRequest } from "../shared";
+import { abortError, finishResponse, prepareRequest } from "../shared";
 import { linkStream } from "./linkStream";
 import { readBody } from "./readBody";
 import { attemptSignal } from "../signals";
@@ -41,7 +41,7 @@ export async function fetchAdapter(
     }
 
     if (config.signal?.aborted)
-      throw new CanceledError("canceled", config, request);
+      throw abortError(config.signal, config, request);
 
     let userError: { err: unknown } | undefined;
     const progress = config.onDownloadProgress
@@ -67,7 +67,7 @@ export async function fetchAdapter(
         throw err;
       }
       if (config.signal?.aborted)
-        throw new CanceledError("canceled", config, request);
+        throw abortError(config.signal, config, request);
       if (sig.timedOut()) {
         const code = config.transitional?.clarifyTimeoutError
           ? ExiosError.ETIMEDOUT
@@ -98,7 +98,7 @@ export async function fetchAdapter(
       data = linkStream(
         data,
         config.signal,
-        () => new CanceledError("canceled", config, request),
+        () => abortError(config.signal, config, request),
       );
     }
 

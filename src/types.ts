@@ -1,3 +1,4 @@
+import type { CancelToken } from "./cancel/CancelToken";
 import type { ExiosError } from "./errors/ExiosError";
 
 export type Method =
@@ -133,7 +134,7 @@ export interface ExiosRequestConfig<D = any> {
   xsrfHeaderName?: string;
   withXSRFToken?: boolean | ((config: InternalConfig) => boolean | undefined);
   /** @deprecated Use `signal` (AbortController), as in axios. */
-  cancelToken?: unknown; // typed as CancelToken in the CancelToken task
+  cancelToken?: CancelToken;
   /** Node http adapter: proxy server, or `false` to ignore HTTP(S)_PROXY env vars. */
   proxy?: ProxyConfig | false;
   /** Node http adapter: `http.Agent` used for http: URLs. */
