@@ -84,6 +84,7 @@
     "build": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\" && tsup",
     "test": "vitest run",
     "test:browser": "vitest run -c vitest.browser.config.ts",
+    "test:browser:all": "EXIOS_BROWSERS=chromium,firefox,webkit vitest run -c vitest.browser.config.ts",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.node.json --noEmit && tsc -p test/tsconfig.json --noEmit",
     "lint:pkg": "publint && attw --pack",
     "test:dist": "npm run build && vitest run -c vitest.dist.config.ts && tsc -p test/dist-types",
