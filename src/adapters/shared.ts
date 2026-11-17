@@ -37,12 +37,51 @@ export function bodyLength(body: unknown): number | undefined {
 export const isWebStream = (v: unknown): v is ReadableStream =>
   typeof ReadableStream !== "undefined" && v instanceof ReadableStream;
 
-/** XSRF header (set up by the XSRF task); a no-op hook until then. */
+function isSameOrigin(url: string): boolean {
+  const loc = (globalThis as { location?: { href: string; origin: string } }).location;
+  if (!loc) return false;
+  try {
+    return new URL(url, loc.href).origin === loc.origin;
+  } catch {
+    return false;
+  }
+}
+
+function readCookie(name: string): string | undefined {
+  const doc = (globalThis as { document?: { cookie?: string } }).document;
+  const cookie = doc?.cookie;
+  if (!cookie) return undefined;
+  for (const part of cookie.split(";")) {
+    const i = part.indexOf("=");
+    if (i < 0 || part.slice(0, i).trim() !== name) continue;
+    try {
+      return decodeURIComponent(part.slice(i + 1).trim());
+    } catch {
+      return part.slice(i + 1).trim();
+    }
+  }
+  return undefined;
+}
+
+/**
+ * XSRF header, axios ≥ 1.6 semantics (browsers only): sent when `withXSRFToken` is true, or when it
+ * is undefined and the request is same-origin. A header the caller already set wins.
+ */
 export function applyXsrf(
-  _config: InternalConfig,
-  _url: string,
-  _headers: Record<string, string>,
-): void {}
+  config: InternalConfig,
+  url: string,
+  headers: Record<string, string>,
+): void {
+  if (!(globalThis as { document?: unknown }).document) return;
+  const opt = config.withXSRFToken;
+  const decision = typeof opt === "function" ? opt(config) : opt;
+  if (decision === false) return;
+  if (decision !== true && !isSameOrigin(url)) return;
+  const name = config.xsrfHeaderName?.toLowerCase();
+  if (!name || !config.xsrfCookieName || name in headers) return;
+  const value = readCookie(config.xsrfCookieName);
+  if (value !== undefined) headers[name] = value;
+}
 
 /** URL + params, auth, XSRF, transformRequest and the maxBodyLength check. */
 export function prepareRequest(config: InternalConfig): PreparedRequest {

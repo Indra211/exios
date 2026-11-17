@@ -56,6 +56,8 @@ export function createHeaderBuckets(
 export function createDefaults(): ExiosDefaults {
   return {
     adapter: ["xhr", "http", "fetch"],
+    xsrfCookieName: "XSRF-TOKEN",
+    xsrfHeaderName: "X-XSRF-TOKEN",
     timeout: 0,
     responseType: "json",
     headers: createHeaderBuckets({
