@@ -1,3 +1,4 @@
+import { registerFetchAdapter } from "./adapters/fetch/register";
 import { createDefaults } from "./core/defaults";
 import { createInstance, type ExiosStatic } from "./core/Exios";
 import { mergeConfig } from "./core/mergeConfig";
@@ -9,6 +10,8 @@ import {
   isCancel,
   isExiosError,
 } from "./errors/ExiosError";
+
+registerFetchAdapter();
 
 const statics = {
   ExiosError,

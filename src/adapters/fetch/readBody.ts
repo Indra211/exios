@@ -1,5 +1,5 @@
-import { ExiosError } from "../errors/ExiosError";
-import type { InternalConfig, ProgressEvent } from "../types";
+import { ExiosError } from "../../errors/ExiosError";
+import type { InternalConfig, ProgressEvent } from "../../types";
 
 function convert(
   res: Response,

@@ -9,10 +9,12 @@ export class ExiosError<T = any, D = any> extends Error {
   static readonly ERR_CANCELED = "ERR_CANCELED";
   static readonly ERR_BAD_OPTION_VALUE = "ERR_BAD_OPTION_VALUE";
   static readonly ERR_CIRCUIT_OPEN = "ERR_CIRCUIT_OPEN";
+  static readonly ERR_NOT_SUPPORT = "ERR_NOT_SUPPORT";
+  static readonly ERR_FR_TOO_MANY_REDIRECTS = "ERR_FR_TOO_MANY_REDIRECTS";
 
   code?: string;
   config?: InternalConfig<D>;
-  request?: Request;
+  request?: any;
   response?: ExiosResponse<T, D>;
   status?: number;
   readonly isExiosError = true as const;
@@ -22,7 +24,7 @@ export class ExiosError<T = any, D = any> extends Error {
     message: string,
     code?: string,
     config?: InternalConfig<D>,
-    request?: Request,
+    request?: any,
     response?: ExiosResponse<T, D>,
   ) {
     super(message);
@@ -51,7 +53,7 @@ export class ExiosError<T = any, D = any> extends Error {
     err: unknown,
     code: string | undefined,
     config?: InternalConfig<D>,
-    request?: Request,
+    request?: any,
     response?: ExiosResponse<T, D>,
   ): ExiosError<T, D> {
     const message = err instanceof Error ? err.message : String(err);
@@ -65,7 +67,7 @@ export class CanceledError<T = any, D = any> extends ExiosError<T, D> {
   constructor(
     message: string = "canceled",
     config?: InternalConfig<D>,
-    request?: Request,
+    request?: any,
   ) {
     super(message, ExiosError.ERR_CANCELED, config, request);
     Object.setPrototypeOf(this, new.target.prototype);

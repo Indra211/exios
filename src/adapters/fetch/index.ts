@@ -1,11 +1,11 @@
-import { buildFullPath, buildURL } from "../core/buildURL";
-import { headersToObject } from "../core/headers";
-import { runTransforms } from "../core/transforms";
-import { CanceledError, ExiosError } from "../errors/ExiosError";
-import type { ExiosResponse, InternalConfig, ProgressEvent } from "../types";
+import { buildFullPath, buildURL } from "../../core/buildURL";
+import { headersToObject } from "../../core/headers";
+import { runTransforms } from "../../core/transforms";
+import { CanceledError, ExiosError } from "../../errors/ExiosError";
+import type { ExiosResponse, InternalConfig, ProgressEvent } from "../../types";
 import { cancelBody, linkStream } from "./linkStream";
 import { readBody } from "./readBody";
-import { attemptSignal } from "./signals";
+import { attemptSignal } from "../signals";
 
 function bodyLength(body: unknown): number | undefined {
   if (typeof body === "string")
@@ -23,7 +23,7 @@ function basicAuth(auth: { username: string; password: string }): string {
   return `Basic ${btoa(bin)}`;
 }
 
-export async function performAttempt(
+export async function fetchAdapter(
   config: InternalConfig,
 ): Promise<ExiosResponse> {
   const url = buildURL(

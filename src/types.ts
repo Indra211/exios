@@ -30,6 +30,16 @@ export type HeadersDefaults = { common: Record<string, HeaderValue> } & Record<
   Record<string, HeaderValue>
 >;
 
+export type AdapterName = "xhr" | "http" | "fetch";
+export type AdapterFn = (config: InternalConfig) => Promise<ExiosResponse>;
+export type AdapterConfig = AdapterName | AdapterFn | Array<AdapterName | AdapterFn>;
+export interface ProxyConfig {
+  protocol?: string;
+  host: string;
+  port: number;
+  auth?: { username: string; password: string };
+}
+
 export interface Outcome {
   error?: ExiosError;
   response?: ExiosResponse;
@@ -74,7 +84,8 @@ export interface ProgressEvent {
   bytes: number;
   rate?: number;
   estimated?: number;
-  download: true;
+  upload?: true;
+  download?: true;
   event?: undefined;
 }
 export type Transformer = (
@@ -116,6 +127,30 @@ export interface ExiosRequestConfig<D = any> {
   maxContentLength?: number;
   maxBodyLength?: number;
   transitional?: { silentJSONParsing?: boolean; clarifyTimeoutError?: boolean };
+  adapter?: AdapterConfig;
+  onUploadProgress?: (e: ProgressEvent) => void;
+  xsrfCookieName?: string;
+  xsrfHeaderName?: string;
+  withXSRFToken?: boolean | ((config: InternalConfig) => boolean | undefined);
+  /** @deprecated Use `signal` (AbortController), as in axios. */
+  cancelToken?: unknown; // typed as CancelToken in the CancelToken task
+  /** Node http adapter: proxy server, or `false` to ignore HTTP(S)_PROXY env vars. */
+  proxy?: ProxyConfig | false;
+  /** Node http adapter: `http.Agent` used for http: URLs. */
+  httpAgent?: unknown;
+  /** Node http adapter: `https.Agent` used for https: URLs. */
+  httpsAgent?: unknown;
+  /** Node http adapter: redirects to follow (default 21; 0 = return the 3xx). */
+  maxRedirects?: number;
+  beforeRedirect?: (
+    options: Record<string, any>,
+    responseDetails: { headers: Record<string, string | string[]>; statusCode: number },
+  ) => void;
+  /** Node http adapter: unix socket path. */
+  socketPath?: string | null;
+  /** Node http adapter: decode gzip/deflate/br responses (default true). */
+  decompress?: boolean;
+  insecureHTTPParser?: boolean;
   fetch?: typeof fetch;
   fetchOptions?: Omit<RequestInit, "body" | "headers" | "method" | "signal">;
   redirect?: RequestRedirect;
@@ -150,6 +185,7 @@ export interface ExiosResponse<T = any, D = any> {
   statusText: string;
   headers: Record<string, string | string[]>;
   config: InternalConfig<D>;
-  request: Request;
+  /** XMLHttpRequest (xhr), ClientRequest (http) or Request (fetch). */
+  request: any;
   meta: { attempts: number };
 }

@@ -55,6 +55,7 @@ export function createHeaderBuckets(
 
 export function createDefaults(): ExiosDefaults {
   return {
+    adapter: ["xhr", "http", "fetch"],
     timeout: 0,
     responseType: "json",
     headers: createHeaderBuckets({

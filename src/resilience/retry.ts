@@ -5,13 +5,15 @@ import type {
   Outcome,
   RetryConfig,
 } from "../types";
-import { cancelBody } from "../fetch/linkStream";
+import { cancelBody } from "../adapters/fetch/linkStream";
 import { computeDelay, parseRetryAfter } from "./backoff";
 
 export const NEVER_RETRY = new Set([
   "ERR_CANCELED",
   "ERR_CIRCUIT_OPEN",
   "ERR_BAD_OPTION_VALUE",
+  "ERR_NOT_SUPPORT",
+  "ERR_FR_TOO_MANY_REDIRECTS",
 ]);
 const RETRYABLE_ERRORS = new Set(["ERR_NETWORK", "ECONNABORTED", "ETIMEDOUT"]);
 

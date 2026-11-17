@@ -1,5 +1,5 @@
 import { CanceledError, ExiosError, isExiosError } from "../errors/ExiosError";
-import { performAttempt } from "../fetch/performAttempt";
+import { resolveAdapter } from "../adapters/registry";
 import {
   type BreakerRegistry,
   defaultIsFailure,
@@ -45,12 +45,19 @@ export async function dispatchRequest(
 
   let attempts = 0;
   try {
+    let adapter: ReturnType<typeof resolveAdapter>;
+    try {
+      adapter = resolveAdapter(config); // ERR_NOT_SUPPORT: before any attempt, never retried
+    } catch (e) {
+      if (isExiosError(e)) e.config ??= config;
+      throw e;
+    }
     let result: Awaited<ReturnType<typeof runWithRetry>>;
     try {
       result = await runWithRetry(
         () => {
           attempts++;
-          return performAttempt(config);
+          return adapter(config);
         },
         ticket?.probe ? false : config.retry, // half-open probes get exactly one attempt
         config,
