@@ -1,11 +1,3 @@
-const isStream = (v: unknown): v is ReadableStream =>
-  typeof ReadableStream !== "undefined" && v instanceof ReadableStream;
-
-/** Cancel a response body nobody will read (e.g. a discarded attempt before a retry). Never throws. */
-export function cancelBody(data: unknown): void {
-  if (isStream(data) && !data.locked) data.cancel().catch(() => {});
-}
-
 /**
  * Keep the user's abort signal linked to a `responseType: 'stream'` body after the request resolved:
  * aborting errors the returned stream with `abortError()` and cancels the underlying body. The

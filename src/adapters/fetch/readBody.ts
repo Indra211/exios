@@ -1,12 +1,13 @@
 import { ExiosError } from "../../errors/ExiosError";
 import type { InternalConfig, ProgressEvent } from "../../types";
+import { createProgress, decodeText } from "../shared";
 
 function convert(
   res: Response,
-  type: string | undefined,
+  config: InternalConfig,
   bytes: Uint8Array<ArrayBuffer>,
 ): Promise<unknown> | unknown {
-  switch (type) {
+  switch (config.responseType) {
     case "blob":
       return new Blob([bytes], { type: res.headers.get("content-type") ?? "" });
     case "arraybuffer":
@@ -14,8 +15,7 @@ function convert(
     case "formData":
       return new Response(bytes, { headers: res.headers }).formData();
     default:
-      // responseEncoding is ignored (documented): text is always UTF-8, as with res.text()
-      return new TextDecoder().decode(bytes);
+      return decodeText(bytes, config);
   }
 }
 
@@ -39,7 +39,7 @@ export async function readBody(
       case "formData":
         return res.formData();
       default:
-        return res.text();
+        return res.arrayBuffer().then((b) => decodeText(new Uint8Array(b), config));
     }
   }
 
@@ -59,7 +59,7 @@ export async function readBody(
   const reader = res.body.getReader();
   const chunks: Uint8Array[] = [];
   let loaded = 0;
-  const start = Date.now();
+  const progress = createProgress(onProgress, "download", total);
   for (;;) {
     const { done, value } = await reader.read();
     if (done) break;
@@ -69,26 +69,14 @@ export async function readBody(
       throw tooLarge();
     }
     chunks.push(value);
-    if (onProgress) {
-      const elapsed = (Date.now() - start) / 1000;
-      const rate = elapsed > 0 ? loaded / elapsed : undefined;
-      const ev: ProgressEvent = {
-        loaded,
-        total,
-        progress: total ? loaded / total : undefined,
-        bytes: value.byteLength,
-        rate,
-        estimated: rate && total ? (total - loaded) / rate : undefined,
-        download: true,
-      };
-      onProgress(ev);
-    }
+    progress.add(value.byteLength);
   }
+  progress.done();
   const bytes = new Uint8Array(loaded);
   let offset = 0;
   for (const c of chunks) {
     bytes.set(c, offset);
     offset += c.byteLength;
   }
-  return convert(res, type, bytes);
+  return convert(res, config, bytes);
 }

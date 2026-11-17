@@ -5,7 +5,7 @@ import type {
   Outcome,
   RetryConfig,
 } from "../types";
-import { cancelBody } from "../adapters/fetch/linkStream";
+import { cancelBody } from "../adapters/shared";
 import { computeDelay, parseRetryAfter } from "./backoff";
 
 export const NEVER_RETRY = new Set([

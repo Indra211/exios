@@ -1,3 +1,4 @@
+import { assertEncoding } from "../adapters/shared";
 import { ExiosError } from "../errors/ExiosError";
 import type { ExiosRequestConfig, InternalConfig } from "../types";
 import { DEFAULT_BREAKER, DEFAULT_RETRY } from "./defaults";
@@ -130,6 +131,7 @@ export function resolveConfig(merged: ExiosRequestConfig): InternalConfig {
  * an upper-case method, or replace retry/breaker with partial objects. Same validation as resolveConfig.
  */
 export function finalizeConfig(config: InternalConfig): InternalConfig {
+  assertEncoding(config);
   const method = (
     config.method ?? "get"
   ).toLowerCase() as InternalConfig["method"];
