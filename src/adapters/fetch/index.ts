@@ -1,7 +1,14 @@
 import { headersToObject } from "../../core/headers";
 import { ExiosError } from "../../errors/ExiosError";
 import type { ExiosResponse, InternalConfig, ProgressEvent } from "../../types";
-import { abortError, finishResponse, prepareRequest } from "../shared";
+import {
+  abortError,
+  createProgress,
+  finishResponse,
+  isWebStream,
+  prepareRequest,
+} from "../shared";
+import { bodyBytes, countingStream, supportsRequestStreams } from "./uploadStream";
 import { linkStream } from "./linkStream";
 import { readBody } from "./readBody";
 import { attemptSignal } from "../signals";
@@ -9,7 +16,45 @@ import { attemptSignal } from "../signals";
 export async function fetchAdapter(
   config: InternalConfig,
 ): Promise<ExiosResponse> {
-  const { url, headers, body } = prepareRequest(config);
+  const { url, headers, body, length } = prepareRequest(config);
+
+  // A throwing progress callback must surface as-is, not as a network error.
+  let userError: { err: unknown } | undefined;
+  const guard = (cb?: (e: ProgressEvent) => void) =>
+    cb &&
+    ((ev: ProgressEvent) => {
+      try {
+        cb(ev);
+      } catch (err) {
+        userError ??= { err };
+        throw err;
+      }
+    });
+
+  // Upload progress: stream the body in counted chunks where fetch can stream request bodies;
+  // otherwise send it whole and report one final event once the response headers arrive.
+  let sendBody: BodyInit | undefined = body;
+  let uploadDone: (() => void) | undefined;
+  if (config.onUploadProgress && body !== undefined) {
+    const streaming = supportsRequestStreams();
+    if (isWebStream(body)) {
+      const progress = createProgress(guard(config.onUploadProgress), "upload", length);
+      if (streaming) sendBody = countingStream(body, progress);
+      else uploadDone = () => progress.done();
+    } else {
+      const { bytes, contentType } = await bodyBytes(body);
+      if (contentType && !headers["content-type"]) headers["content-type"] = contentType;
+      const progress = createProgress(guard(config.onUploadProgress), "upload", bytes.byteLength);
+      if (streaming) sendBody = countingStream(bytes, progress);
+      else {
+        sendBody = bytes as BodyInit;
+        uploadDone = () => {
+          progress.add(bytes.byteLength);
+          progress.done();
+        };
+      }
+    }
+  }
 
   const sig = attemptSignal(config.signal, config.timeout ?? 0);
   try {
@@ -17,15 +62,14 @@ export async function fetchAdapter(
       ...config.fetchOptions,
       method: config.method.toUpperCase(),
       headers,
-      body: body as BodyInit | null | undefined,
+      body: sendBody as BodyInit | null | undefined,
       credentials: config.withCredentials
         ? "include"
         : (config.fetchOptions?.credentials ?? "same-origin"),
       signal: sig.signal,
     };
     if (config.redirect) init.redirect = config.redirect;
-    if (typeof ReadableStream !== "undefined" && body instanceof ReadableStream)
-      init.duplex = "half";
+    if (isWebStream(sendBody)) init.duplex = "half";
 
     let request: Request;
     try {
@@ -43,25 +87,16 @@ export async function fetchAdapter(
     if (config.signal?.aborted)
       throw abortError(config.signal, config, request);
 
-    let userError: { err: unknown } | undefined;
-    const progress = config.onDownloadProgress
-      ? (ev: ProgressEvent) => {
-          try {
-            config.onDownloadProgress!(ev);
-          } catch (err) {
-            userError = { err };
-            throw err;
-          }
-        }
-      : undefined;
+    const progress = guard(config.onDownloadProgress);
 
     let res: Response;
     let data: unknown;
     try {
       res = await (config.fetch ?? globalThis.fetch)(request);
+      uploadDone?.();
       data = await readBody(res, config, progress);
     } catch (err) {
-      if (userError && userError.err === err) throw err;
+      if (userError) throw userError.err;
       if (isExios(err)) {
         err.request ??= request;
         throw err;
