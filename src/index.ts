@@ -1,4 +1,5 @@
 import { registerFetchAdapter } from "./adapters/fetch/register";
+import { registerXhrAdapter } from "./adapters/xhr/register";
 import { CancelToken } from "./cancel/CancelToken";
 import { createDefaults } from "./core/defaults";
 import { createInstance, type ExiosStatic } from "./core/Exios";
@@ -12,6 +13,7 @@ import {
   isExiosError,
 } from "./errors/ExiosError";
 
+registerXhrAdapter();
 registerFetchAdapter();
 
 const statics = {
