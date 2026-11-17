@@ -16,7 +16,18 @@ function isPassThrough(data: unknown): boolean {
     data instanceof ArrayBuffer ||
     ArrayBuffer.isView(data) ||
     (typeof ReadableStream !== "undefined" && data instanceof ReadableStream) ||
-    data instanceof URLSearchParams
+    data instanceof URLSearchParams ||
+    isNodeStream(data)
+  );
+}
+
+/** Node `Readable` bodies (http adapter) — duck-typed so this file stays free of Node imports. */
+function isNodeStream(data: unknown): boolean {
+  return (
+    typeof data === "object" &&
+    data !== null &&
+    typeof (data as { pipe?: unknown }).pipe === "function" &&
+    typeof (data as { on?: unknown }).on === "function"
   );
 }
 
