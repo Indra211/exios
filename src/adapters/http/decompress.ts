@@ -1,5 +1,5 @@
 import type { IncomingMessage } from "node:http";
-import { type Readable, Transform } from "node:stream";
+import { type Readable, Transform, pipeline } from "node:stream";
 import zlib from "node:zlib";
 
 const opts = { flush: zlib.constants.Z_SYNC_FLUSH, finishFlush: zlib.constants.Z_SYNC_FLUSH };
@@ -49,6 +49,7 @@ export function decompressStream(
   else return { stream: res, decoded: false };
   delete headers["content-encoding"];
   delete headers["content-length"];
-  res.on("error", (e) => decoder.destroy(e));
-  return { stream: res.pipe(decoder), decoded: true };
+  // pipeline: destroying the decoded stream (abort, retry discard, user) also destroys the socket.
+  pipeline(res, decoder, () => {});
+  return { stream: decoder, decoded: true };
 }

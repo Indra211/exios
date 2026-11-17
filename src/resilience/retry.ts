@@ -5,7 +5,7 @@ import type {
   Outcome,
   RetryConfig,
 } from "../types";
-import { abortError, cancelBody } from "../adapters/shared";
+import { abortError, cancelBody, isOneShotBody } from "../adapters/shared";
 import { computeDelay, parseRetryAfter } from "./backoff";
 
 export const NEVER_RETRY = new Set([
@@ -62,8 +62,7 @@ export async function runWithRetry(
   const now = hooks.now ?? Date.now;
   const start = now();
   const isStream =
-    typeof ReadableStream !== "undefined" &&
-    config.data instanceof ReadableStream;
+    isOneShotBody(config.data);
   let attempts = 0;
 
   for (;;) {

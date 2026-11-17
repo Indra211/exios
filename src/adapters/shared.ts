@@ -114,7 +114,7 @@ export function prepareRequest(config: InternalConfig): PreparedRequest {
     method: config.method.toUpperCase(),
     headers,
     body,
-    replayable: !isWebStream(body) && !isNodeStream(body),
+    replayable: !isOneShotBody(body),
     length,
   };
 }
@@ -247,4 +247,50 @@ export function abortError(
     return r;
   }
   return new CanceledError("canceled", config, request);
+}
+
+/** One-shot bodies (web ReadableStream, Node Readable): cannot be resent on a retry or redirect. */
+export function isOneShotBody(body: unknown): boolean {
+  return isWebStream(body) || isNodeStream(body);
+}
+
+/**
+ * Run `fn` once a response body stream is finished (ended, errored, cancelled or destroyed).
+ * Web streams are wrapped (the returned stream must be used); Node streams are returned as-is.
+ */
+export function whenBodyDone<T>(data: T, fn: () => void): T {
+  let called = false;
+  const once = () => {
+    if (!called) {
+      called = true;
+      fn();
+    }
+  };
+  if (isNodeStream(data)) {
+    (data as unknown as { once(e: string, f: () => void): void }).once("close", once);
+    return data;
+  }
+  if (!isWebStream(data)) {
+    once();
+    return data;
+  }
+  const reader = (data as ReadableStream).getReader();
+  return new ReadableStream({
+    async pull(controller) {
+      try {
+        const r = await reader.read();
+        if (r.done) {
+          once();
+          controller.close();
+        } else controller.enqueue(r.value);
+      } catch (err) {
+        once();
+        controller.error(err);
+      }
+    },
+    cancel(reason) {
+      once();
+      return reader.cancel(reason);
+    },
+  }) as T;
 }

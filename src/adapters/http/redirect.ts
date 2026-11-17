@@ -26,7 +26,9 @@ export function nextRedirect(
     body = {};
     for (const h of BODY_HEADERS) delete headers[h];
   }
-  if (url.host !== hop.url.host) for (const h of CREDENTIALS) delete headers[h];
+  // Another host/port, or a downgrade away from https, must not receive credentials.
+  const downgrade = hop.url.protocol === "https:" && url.protocol !== "https:";
+  if (url.host !== hop.url.host || downgrade) for (const h of CREDENTIALS) delete headers[h];
   return { url, method, headers, body };
 }
 

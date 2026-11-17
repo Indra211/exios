@@ -1,7 +1,7 @@
 // Node adapter on node:http / node:https (axios's default in Node).
 import http, { type ClientRequest, type IncomingMessage } from "node:http";
 import https from "node:https";
-import { type Readable, Transform } from "node:stream";
+import { type Readable, Transform, pipeline } from "node:stream";
 import { ExiosError } from "../../errors/ExiosError";
 import type { ExiosResponse, InternalConfig, ProgressEvent } from "../../types";
 import {
@@ -13,7 +13,7 @@ import {
 } from "../shared";
 import { type NodeBody, toNodeBody } from "./body";
 import { decompressStream } from "./decompress";
-import { applyProxy, resolveProxy } from "./proxy";
+import { applyProxy, resolveProxy, TLS_TO_PROXY, TunnelAgent } from "./proxy";
 import { canReplay, nextRedirect } from "./redirect";
 
 const CHUNK = 64 * 1024;
@@ -53,8 +53,8 @@ export function startRequest(
   config: InternalConfig,
   options = requestOptions(hop, config),
 ): ClientRequest {
-  const lib = hop.url.protocol === "https:" ? https : http;
-  return lib.request(options);
+  const secure = hop.url.protocol === "https:" || (options as { [TLS_TO_PROXY]?: boolean })[TLS_TO_PROXY];
+  return (secure ? https : http).request(options);
 }
 
 /** Send `hop.body` on `req`, reporting upload progress per written chunk. */
@@ -62,6 +62,7 @@ export function sendBody(
   req: ClientRequest,
   body: NodeBody,
   progress: ReturnType<typeof createProgress> | undefined,
+  onSourceError: (err: Error) => void,
 ): void {
   const data = body.data;
   if (data === undefined) return void req.end();
@@ -83,21 +84,26 @@ export function sendBody(
     return write(0);
   }
   const source = data as Readable;
-  if (!progress) return void source.pipe(req);
-  source
-    .pipe(
-      new Transform({
-        transform(chunk: Buffer, _enc, cb) {
-          progress.add(chunk.length);
-          cb(null, chunk);
-        },
-        flush(cb) {
-          progress.done();
-          cb();
-        },
-      }),
-    )
-    .pipe(req);
+  // A failing source rejects the request (with the source's error) instead of crashing the
+  // process; registered before pipeline so it runs before the request's own error.
+  source.once("error", onSourceError);
+  const onDone = () => {};
+  if (!progress) return void pipeline(source, req, onDone);
+  pipeline(
+    source,
+    new Transform({
+      transform(chunk: Buffer, _enc, cb) {
+        progress.add(chunk.length);
+        cb(null, chunk);
+      },
+      flush(cb) {
+        progress.done();
+        cb();
+      },
+    }),
+    req,
+    onDone,
+  );
 }
 
 function headersOf(res: IncomingMessage): Record<string, string | string[]> {
@@ -133,6 +139,8 @@ export async function httpAdapter(config: InternalConfig): Promise<ExiosResponse
     let timedOut = false;
     let userError: { err: unknown } | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let current = hop;
+    let tunnel: { destroy(): void } | undefined;
 
     const cleanup = () => {
       if (timer) clearTimeout(timer);
@@ -145,6 +153,9 @@ export async function httpAdapter(config: InternalConfig): Promise<ExiosResponse
       cleanup();
       req?.destroy();
       res?.destroy();
+      const source = current.body.data;
+      if (source && !Buffer.isBuffer(source)) source.destroy();
+      tunnel?.destroy();
       reject(err);
     };
     const onAbort = () => fail(abortError(signal, config, req));
@@ -185,12 +196,12 @@ export async function httpAdapter(config: InternalConfig): Promise<ExiosResponse
       }, config.timeout);
     }
 
-    let current = hop;
     let redirects = 0;
     const maxRedirects = config.maxRedirects ?? 21;
 
     const go = (next: Hop, options = requestOptions(next, config)) => {
       current = next;
+      tunnel = options.agent instanceof TunnelAgent ? options.agent : undefined;
       try {
         req = startRequest(next, config, options);
       } catch (err) {
@@ -209,7 +220,11 @@ export async function httpAdapter(config: InternalConfig): Promise<ExiosResponse
         void onResponse(incoming).catch(fail);
       });
       const upload = guard(config.onUploadProgress);
-      sendBody(req, next.body, upload ? createProgress(upload, "upload", next.body.length) : undefined);
+      sendBody(req, next.body, upload ? createProgress(upload, "upload", next.body.length) : undefined, (err) => {
+        const e = new ExiosError(`Request body stream failed: ${err.message}`, ExiosError.ERR_BAD_REQUEST, config, req);
+        e.cause = err;
+        fail(e);
+      });
     };
     go(hop);
 
@@ -219,7 +234,8 @@ export async function httpAdapter(config: InternalConfig): Promise<ExiosResponse
       const next = maxRedirects > 0
         ? nextRedirect(current, status, incoming.headers.location)
         : null;
-      if (next && (canReplay(next) || (status !== 307 && status !== 308))) {
+      // A redirect that would resend a one-shot (already consumed) body is returned instead.
+      if (next && canReplay(next)) {
         if (++redirects > maxRedirects) {
           incoming.resume();
           return fail(

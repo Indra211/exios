@@ -1,6 +1,6 @@
 import { CanceledError, ExiosError, isExiosError } from "../errors/ExiosError";
 import { resolveAdapter } from "../adapters/registry";
-import { abortError } from "../adapters/shared";
+import { abortError, isOneShotBody as isStreamBody, whenBodyDone } from "../adapters/shared";
 import { combineSignals } from "../adapters/signals";
 import type { CancelToken } from "../cancel/CancelToken";
 import {
@@ -45,14 +45,29 @@ export async function dispatchRequest(
       token.reason.config ??= config;
       throw token.reason;
     }
-    const joined = combineSignals(config.signal, token.toAbortSignal());
+    const tokenSignal = token.toAbortSignal();
+    const joined = combineSignals(config.signal, tokenSignal);
+    const release = () => {
+      joined.cleanup();
+      tokenSignal.unsubscribe();
+    };
+    let deferred = false;
     try {
-      return await dispatchRequest({ ...config, signal: joined.signal, cancelToken: undefined }, registry);
+      const response = await dispatchRequest(
+        { ...config, signal: joined.signal, cancelToken: undefined },
+        registry,
+      );
+      // A stream body outlives this call: keep the token linked until the stream is done.
+      if (isStreamBody(response.data)) {
+        response.data = whenBodyDone(response.data, release);
+        deferred = true;
+      }
+      return response;
     } catch (e) {
       if (isExiosError(e)) e.config ??= config;
       throw e;
     } finally {
-      joined.cleanup();
+      if (!deferred) release();
     }
   }
   if (config.signal?.aborted) throw abortError(config.signal, config);

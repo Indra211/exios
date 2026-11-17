@@ -49,10 +49,12 @@ export class CancelToken {
     this.listeners = this.listeners.filter((l) => l !== listener);
   }
 
-  toAbortSignal(): AbortSignal {
+  /** An AbortSignal that aborts with the reason; call `signal.unsubscribe()` when done with it. */
+  toAbortSignal(): AbortSignal & { unsubscribe(): void } {
     const ac = new AbortController();
-    this.subscribe((reason) => ac.abort(reason));
-    return ac.signal;
+    const abort: Listener = (reason) => ac.abort(reason);
+    this.subscribe(abort);
+    return Object.assign(ac.signal, { unsubscribe: () => this.unsubscribe(abort) });
   }
 
   static source(): CancelTokenSource {

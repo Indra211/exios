@@ -33,7 +33,16 @@ export async function toNodeBody(body: unknown): Promise<NodeBody> {
   }
   if (isWebStream(body))
     return { data: Readable.fromWeb(body as import("node:stream/web").ReadableStream) };
-  if (isReadable(body)) return { data: body };
+  if (isReadable(body)) {
+    // `form-data` package (and similar): its multipart boundary comes from getHeaders().
+    const getHeaders = (body as { getHeaders?: () => Record<string, string> }).getHeaders;
+    if (typeof getHeaders === "function") {
+      const h = getHeaders.call(body);
+      const contentType = h["content-type"] ?? h["Content-Type"];
+      return { data: body, contentType };
+    }
+    return { data: body };
+  }
   const res = new Response(body as BodyInit);
   const data = Buffer.from(await res.arrayBuffer());
   return {

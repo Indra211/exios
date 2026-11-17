@@ -56,9 +56,9 @@ The API surface matches axios: `exios(config)`, `exios(url, config)`, `exios.req
 
 | Adapter | Used by default in | Notes |
 |---|---|---|
-| `xhr` | browsers | Real upload and download progress everywhere. Ignores `fetchOptions`; always follows redirects (`redirect` is ignored). `responseType: 'stream'` is served by `fetch` (XHR cannot stream). |
+| `xhr` | browsers and web workers | Real upload and download progress everywhere. Ignores `fetchOptions`; always follows redirects (`redirect` is ignored). `responseType: 'stream'` is served by `fetch` (XHR cannot stream); a `ReadableStream` request body is read into memory first. |
 | `http` | Node and Bun (Node build) | Node `http`/`https`: `proxy`, `httpAgent`/`httpsAgent`, `maxRedirects`, `beforeRedirect`, `socketPath`, `decompress`, `insecureHTTPParser`, Node `Readable` streams, upload and download progress. |
-| `fetch` | Deno, Cloudflare Workers, edge runtimes, web workers | `fetchOptions`, `redirect`, custom `fetch`. Upload progress streams the body where the runtime supports request streams (Node, Deno, Bun, workers); in browser pages it reports one final event. |
+| `fetch` | Deno, Cloudflare Workers, edge runtimes, service workers | `fetchOptions`, `redirect`, custom `fetch`. Upload progress streams the body where the runtime supports request streams (Node, Deno, Bun, workers); in browser pages it reports one final event. |
 
 The default is `adapter: ['xhr', 'http', 'fetch']`: the first one available wins. Force one with `adapter: 'fetch'` (or pass your own `(config) => Promise<response>` function). Asking for an adapter the runtime does not have rejects with `ERR_NOT_SUPPORT`. `package.json` export conditions pick the build automatically: `node` gets the Node build (with `http`); `browser`, `deno`, `workerd` and `edge-light` get the browser build (no `node:*` imports).
 
@@ -79,10 +79,10 @@ await exios.get(url, {
 });
 ```
 
-- **Proxy:** `proxy` wins; `proxy: false` disables proxying; otherwise `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY` (and lowercase variants) are used, like axios. HTTPS targets go through a `CONNECT` tunnel, using the TLS options (`ca`, `rejectUnauthorized`, ...) of your `httpsAgent`.
-- **Redirects:** 303, and 301/302 after a POST, become GET without a body; 307/308 resend the method and body (a one-shot stream body cannot be resent, so the 307/308 is returned). A redirect to another host or port drops `Authorization`, `Cookie` and `Proxy-Authorization`. Too many redirects reject with `ERR_FR_TOO_MANY_REDIRECTS` (never retried).
+- **Proxy:** `proxy` wins; `proxy: false` disables proxying; otherwise `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY` (and lowercase variants) are used, like axios. HTTPS targets go through a `CONNECT` tunnel, using the TLS options (`ca`, `rejectUnauthorized`, ...) of your `httpsAgent`. An `https:` proxy (`protocol: 'https'` or `HTTPS_PROXY=https://...`) is reached over TLS. Aborts and timeouts also tear down a `CONNECT` still in progress.
+- **Redirects:** 303, and 301/302 after a POST, become GET without a body; 307/308 resend the method and body (a one-shot stream body cannot be resent, so the 307/308 is returned). A redirect to another host or port, or from `https:` to `http:`, drops `Authorization`, `Cookie` and `Proxy-Authorization`. A redirect that would have to resend a one-shot stream body is returned instead of followed. Too many redirects reject with `ERR_FR_TOO_MANY_REDIRECTS` (never retried).
 - **Network errors** keep `code: 'ERR_NETWORK'` (retry and the breaker depend on it); the Node error is in `error.cause`, so `error.cause.code` is `ECONNREFUSED`, `ECONNRESET`, `ENOTFOUND`, ... (axios puts that in `error.code` instead).
-- **Bodies:** `FormData`, `Blob`, `URLSearchParams`, strings and typed arrays are buffered (so they are resent on retries and redirects, with an exact `Content-Length`); web `ReadableStream` and Node `Readable` bodies are streamed and never retried.
+- **Bodies:** `FormData`, `Blob`, `URLSearchParams`, strings and typed arrays are buffered (so they are resent on retries and redirects, with an exact `Content-Length`); web `ReadableStream` and Node `Readable` bodies (including `fs` streams and the `form-data` package, whose `getHeaders()` boundary is used) are streamed and never retried. If a body stream fails, the request rejects with `ERR_BAD_REQUEST` (the stream's error is in `cause`), and an aborted or timed-out request destroys the body stream.
 
 ## Progress, XSRF, encodings and CancelToken
 
@@ -96,8 +96,6 @@ await exios.get(url, {
 - In Node the default transport is now Node `http`/`https` (it was `fetch`), so `responseType: 'stream'` returns a Node `Readable` instead of a web `ReadableStream`. Use `adapter: 'fetch'` to get 1.0.0 behaviour back.
 - `response.request` / `error.request` are the adapter's request object (typed `any`), not always a `Request`.
 - `responseEncoding` is now honoured (it was ignored).
-
-Publish this as a new major version (2.0.0).
 
 ## Migrating from axios
 
@@ -177,7 +175,7 @@ Also:
 - **2xx responses are never retried**, even if `shouldRetry` returns true.
 - **Throwing request interceptors.** A synchronous request interceptor that throws routes to the next interceptor's `onRejected` (this differs from axios).
 - **Hung half-open probes.** A half-open probe that hangs longer than `resetTimeoutMs` counts as a failure.
-- **Never retried:** cancellations, `ERR_CIRCUIT_OPEN`, `ERR_BAD_OPTION_VALUE`, and requests whose body is a one-shot `ReadableStream`.
+- **Never retried:** cancellations, `ERR_CIRCUIT_OPEN`, `ERR_BAD_OPTION_VALUE`, `ERR_NOT_SUPPORT`, `ERR_FR_TOO_MANY_REDIRECTS`, and requests whose body is a one-shot stream (web `ReadableStream` or Node `Readable`).
 
 ## Not supported
 

@@ -63,8 +63,18 @@ function agentTlsOptions(agent: unknown): tls.ConnectionOptions {
   return ((agent as { options?: tls.ConnectionOptions } | undefined)?.options ?? {}) as tls.ConnectionOptions;
 }
 
-/** An https.Agent that reaches every origin through `CONNECT` on an HTTP proxy, then speaks TLS. */
+/** Marks request options whose connection to the (https) proxy itself must use TLS. */
+export const TLS_TO_PROXY = Symbol("exios.tlsToProxy");
+
+const isSecureProxy = (proxy: ProxyConfig) => proxy.protocol?.replace(/:$/, "") === "https";
+
+/**
+ * An https.Agent that reaches every origin through `CONNECT` on the proxy (plain or TLS), then
+ * speaks TLS to the origin. `destroy()` also tears down a CONNECT still in progress.
+ */
 export class TunnelAgent extends https.Agent {
+  private readonly pending = new Set<http.ClientRequest>();
+
   constructor(
     private readonly proxy: ProxyConfig,
     private readonly tlsOptions: tls.ConnectionOptions,
@@ -81,14 +91,19 @@ export class TunnelAgent extends https.Agent {
     const headers: Record<string, string> = { host: target };
     const auth = proxyAuthorization(this.proxy);
     if (auth) headers["proxy-authorization"] = auth;
-    const connectReq = http.request({
+    const connectReq = (isSecureProxy(this.proxy) ? https : http).request({
+      ...(isSecureProxy(this.proxy) ? this.tlsOptions : {}),
       host: this.proxy.host,
       port: this.proxy.port,
       method: "CONNECT",
       path: target,
       headers,
-    });
+      agent: false,
+    } as https.RequestOptions);
+    this.pending.add(connectReq);
+    connectReq.once("close", () => this.pending.delete(connectReq));
     connectReq.once("connect", (res, socket) => {
+      this.pending.delete(connectReq);
       if (res.statusCode !== 200) {
         socket.destroy();
         cb?.(new Error(`Proxy responded ${res.statusCode} to CONNECT ${target}`), socket);
@@ -106,6 +121,12 @@ export class TunnelAgent extends https.Agent {
     connectReq.end();
     return undefined;
   }
+
+  override destroy(): void {
+    for (const r of this.pending) r.destroy();
+    this.pending.clear();
+    super.destroy();
+  }
 }
 
 /** Rewrite request options so the request goes through `proxy`. */
@@ -120,7 +141,12 @@ export function applyProxy(
     options.agent = new TunnelAgent(proxy, agentTlsOptions(config.httpsAgent));
     return;
   }
-  // Plain HTTP: absolute-form request line to the proxy.
+  // Plain HTTP target: absolute-form request line to the proxy (over TLS for an https proxy).
+  if (isSecureProxy(proxy)) {
+    Object.assign(options, agentTlsOptions(config.httpsAgent));
+    options.agent = undefined;
+    (options as { [TLS_TO_PROXY]?: boolean })[TLS_TO_PROXY] = true;
+  }
   options.hostname = proxy.host;
   options.port = proxy.port;
   options.path = target.href;

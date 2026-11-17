@@ -7,6 +7,7 @@ import {
   createProgress,
   decodeText,
   finishResponse,
+  isWebStream,
   prepareRequest,
 } from "../shared";
 import { fetchAdapter } from "../fetch/index";
@@ -24,6 +25,13 @@ function parseHeaders(raw: string): Record<string, string> {
 }
 
 export function xhrAdapter(config: InternalConfig): Promise<ExiosResponse> {
+  // XHR cannot send a stream: read it into a Blob first (browsers' fetch can't stream uploads over
+  // HTTP/1.1 either, so buffering is the only portable way).
+  if (isWebStream(config.data)) {
+    return new Response(config.data)
+      .blob()
+      .then((blob) => xhrAdapter({ ...config, data: blob }));
+  }
   // XHR cannot stream a response body: stream responses go through fetch.
   if (config.responseType === "stream") {
     if (isAdapterAvailable("fetch", config)) return fetchAdapter(config);
