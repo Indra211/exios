@@ -3,6 +3,9 @@
   "version": "2.0.0",
   "description": "Zero-dependency axios-compatible HTTP client (XHR in browsers, Node http in Node, fetch fallback) with retry and a circuit breaker.",
   "license": "MIT",
+  "author": {
+    "email": "work.indrasena@outlook.com"
+  },
   "type": "module",
   "sideEffects": false,
   "main": "./dist/index.node.cjs",

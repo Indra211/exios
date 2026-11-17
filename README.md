@@ -183,6 +183,10 @@ Also:
 - `redirect: 'manual' | 'error'` and `fetchOptions` on the `xhr` adapter (browsers' XHR always follows redirects); use `adapter: 'fetch'` when you need them.
 - Distributed or persisted breaker state.
 
+## Author
+
+Questions, bugs or ideas: [work.indrasena@outlook.com](mailto:work.indrasena@outlook.com)
+
 ## License
 
 MIT
