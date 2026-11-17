@@ -58,6 +58,8 @@ export function createDefaults(): ExiosDefaults {
     adapter: ["xhr", "http", "fetch"],
     xsrfCookieName: "XSRF-TOKEN",
     xsrfHeaderName: "X-XSRF-TOKEN",
+    maxRedirects: 21,
+    decompress: true,
     timeout: 0,
     responseType: "json",
     headers: createHeaderBuckets({

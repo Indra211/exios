@@ -13,6 +13,7 @@ import {
 } from "../shared";
 import { type NodeBody, toNodeBody } from "./body";
 import { decompressStream } from "./decompress";
+import { canReplay, nextRedirect } from "./redirect";
 
 const CHUNK = 64 * 1024;
 const DEFAULT_ACCEPT_ENCODING = "gzip, compress, deflate, br";
@@ -181,31 +182,57 @@ export async function httpAdapter(config: InternalConfig): Promise<ExiosResponse
       }, config.timeout);
     }
 
-    try {
-      req = startRequest(hop, config);
-    } catch (err) {
-      const e = new ExiosError(
-        err instanceof Error ? err.message : String(err),
-        ExiosError.ERR_BAD_REQUEST,
-        config,
-      );
-      e.cause = err;
-      return fail(e);
-    }
-    req.on("error", networkError);
-    req.on("response", (incoming) => {
-      res = incoming;
-      void onResponse(incoming).catch(fail);
-    });
-    const upload = guard(config.onUploadProgress);
-    sendBody(req, body, upload ? createProgress(upload, "upload", body.length) : undefined);
+    let current = hop;
+    let redirects = 0;
+    const maxRedirects = config.maxRedirects ?? 21;
+
+    const go = (next: Hop, options = requestOptions(next, config)) => {
+      current = next;
+      try {
+        req = startRequest(next, config, options);
+      } catch (err) {
+        const e = new ExiosError(
+          err instanceof Error ? err.message : String(err),
+          ExiosError.ERR_BAD_REQUEST,
+          config,
+        );
+        e.cause = err;
+        return fail(e);
+      }
+      (req as ClientRequest & { responseURL?: string }).responseURL = next.url.href;
+      req.on("error", networkError);
+      req.on("response", (incoming) => {
+        res = incoming;
+        void onResponse(incoming).catch(fail);
+      });
+      const upload = guard(config.onUploadProgress);
+      sendBody(req, next.body, upload ? createProgress(upload, "upload", next.body.length) : undefined);
+    };
+    go(hop);
 
     async function onResponse(incoming: IncomingMessage): Promise<void> {
       const resHeaders = headersOf(incoming);
+      const status = incoming.statusCode ?? 0;
+      const next = maxRedirects > 0
+        ? nextRedirect(current, status, incoming.headers.location)
+        : null;
+      if (next && (canReplay(next) || (status !== 307 && status !== 308))) {
+        if (++redirects > maxRedirects) {
+          incoming.resume();
+          return fail(
+            new ExiosError("Maximum number of redirects exceeded", ExiosError.ERR_FR_TOO_MANY_REDIRECTS, config, req),
+          );
+        }
+        incoming.resume(); // drain the 3xx body
+        const options = requestOptions(next, config);
+        config.beforeRedirect?.(options as Record<string, any>, { headers: resHeaders, statusCode: status });
+        next.headers = options.headers as Record<string, string>;
+        return go(next, options);
+      }
       const rawLength = Number(incoming.headers["content-length"]);
       const { stream, decoded } = decompressStream(
         incoming,
-        hop.method,
+        current.method,
         resHeaders,
         config.decompress !== false,
       );
