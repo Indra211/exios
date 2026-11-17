@@ -1,6 +1,6 @@
 # exios
 
-An axios-compatible HTTP client built on native `fetch`, with **exponential-backoff retry** and a **circuit breaker** built in. Zero runtime dependencies, fully typed, ESM + CJS, runs in Node >= 20 and modern browsers (and Deno/Bun, since it only uses web-standard APIs).
+An axios-compatible HTTP client with **exponential-backoff retry** and a **circuit breaker** built in. Like axios it uses **XHR in browsers** and **Node's `http`/`https` in Node**, with native `fetch` as a third adapter. Zero runtime dependencies, fully typed, ESM + CJS, runs in Node >= 20, modern browsers, Bun, Deno and edge runtimes.
 
 Retry and the breaker are **on by default** for the default instance and for every `create()` instance, with safe defaults (idempotent methods only, `Retry-After` honoured, breaker outside the retry loop).
 
@@ -52,14 +52,61 @@ try {
 
 The API surface matches axios: `exios(config)`, `exios(url, config)`, `exios.request`, `get/delete/head/options`, `post/put/patch`, `postForm/putForm/patchForm`, `create`, `defaults`, `interceptors`, `getUri`. Responses are `{ data, status, statusText, headers, config, request, meta }`.
 
+## Adapters
+
+| Adapter | Used by default in | Notes |
+|---|---|---|
+| `xhr` | browsers | Real upload and download progress everywhere. Ignores `fetchOptions`; always follows redirects (`redirect` is ignored). `responseType: 'stream'` is served by `fetch` (XHR cannot stream). |
+| `http` | Node and Bun (Node build) | Node `http`/`https`: `proxy`, `httpAgent`/`httpsAgent`, `maxRedirects`, `beforeRedirect`, `socketPath`, `decompress`, `insecureHTTPParser`, Node `Readable` streams, upload and download progress. |
+| `fetch` | Deno, Cloudflare Workers, edge runtimes, web workers | `fetchOptions`, `redirect`, custom `fetch`. Upload progress streams the body where the runtime supports request streams (Node, Deno, Bun, workers); in browser pages it reports one final event. |
+
+The default is `adapter: ['xhr', 'http', 'fetch']`: the first one available wins. Force one with `adapter: 'fetch'` (or pass your own `(config) => Promise<response>` function). Asking for an adapter the runtime does not have rejects with `ERR_NOT_SUPPORT`. `package.json` export conditions pick the build automatically: `node` gets the Node build (with `http`); `browser`, `deno`, `workerd` and `edge-light` get the browser build (no `node:*` imports).
+
+Retry, the circuit breaker, interceptors, timeouts, cancellation and error codes behave the same on every adapter. `response.request` is the `XMLHttpRequest`, `ClientRequest` or `Request` that was sent; on the `http` adapter `response.request.responseURL` is the final URL after redirects.
+
+With `responseType: 'stream'`, `timeout` covers only getting the response, not reading the stream; aborting `signal` (or a `cancelToken`) after the response resolved still stops the stream with a `CanceledError`. A stream body from an attempt that is retried is cancelled.
+
+### Node `http` options
+
+```ts
+await exios.get(url, {
+  proxy: { protocol: "http", host: "127.0.0.1", port: 8080, auth: { username: "u", password: "p" } },
+  httpsAgent: new https.Agent({ keepAlive: true }),
+  maxRedirects: 5,            // default 21; 0 returns the 3xx response
+  beforeRedirect: (options, { statusCode, headers }) => {},
+  decompress: true,           // gzip, deflate, br (default true)
+  socketPath: "/var/run/docker.sock",
+});
+```
+
+- **Proxy:** `proxy` wins; `proxy: false` disables proxying; otherwise `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY` (and lowercase variants) are used, like axios. HTTPS targets go through a `CONNECT` tunnel, using the TLS options (`ca`, `rejectUnauthorized`, ...) of your `httpsAgent`.
+- **Redirects:** 303, and 301/302 after a POST, become GET without a body; 307/308 resend the method and body (a one-shot stream body cannot be resent, so the 307/308 is returned). A redirect to another host or port drops `Authorization`, `Cookie` and `Proxy-Authorization`. Too many redirects reject with `ERR_FR_TOO_MANY_REDIRECTS` (never retried).
+- **Network errors** keep `code: 'ERR_NETWORK'` (retry and the breaker depend on it); the Node error is in `error.cause`, so `error.cause.code` is `ECONNREFUSED`, `ECONNRESET`, `ENOTFOUND`, ... (axios puts that in `error.code` instead).
+- **Bodies:** `FormData`, `Blob`, `URLSearchParams`, strings and typed arrays are buffered (so they are resent on retries and redirects, with an exact `Content-Length`); web `ReadableStream` and Node `Readable` bodies are streamed and never retried.
+
+## Progress, XSRF, encodings and CancelToken
+
+- **`onUploadProgress` / `onDownloadProgress`** on every adapter, axios event shape: `{ loaded, total, progress, bytes, rate, estimated, upload | download, event }`. With `decompress`, the download `total` is omitted (the `Content-Length` is the compressed size).
+- **XSRF** (browsers): `xsrfCookieName` (default `'XSRF-TOKEN'`) is read from `document.cookie` and sent as `xsrfHeaderName` (default `'X-XSRF-TOKEN'`) when `withXSRFToken` is `true`, or when it is unset and the request is same-origin. `withXSRFToken: false` never sends it; a function decides per request. A header you set yourself is never overwritten.
+- **`responseEncoding`** decodes text and JSON responses with any `TextDecoder` label (`'latin1'`, `'shift_jis'`, ...); default UTF-8. An unknown label rejects with `ERR_BAD_OPTION_VALUE` before any request is sent.
+- **`CancelToken`** (deprecated in favour of `signal`, as in axios): `CancelToken.source()` → `{ token, cancel(message) }`, `new CancelToken(executor)`, `token.reason`, `token.throwIfRequested()`, `token.subscribe/unsubscribe`, `token.toAbortSignal()`. With both `signal` and `cancelToken`, whichever fires first cancels; cancelling also stops a retry backoff and is never counted by the breaker.
+
+## Breaking changes since 1.0.0
+
+- In Node the default transport is now Node `http`/`https` (it was `fetch`), so `responseType: 'stream'` returns a Node `Readable` instead of a web `ReadableStream`. Use `adapter: 'fetch'` to get 1.0.0 behaviour back.
+- `response.request` / `error.request` are the adapter's request object (typed `any`), not always a `Request`.
+- `responseEncoding` is now honoured (it was ignored).
+
+Publish this as a new major version (2.0.0).
+
 ## Migrating from axios
 
 1. Swap the import: `import axios from 'axios'` becomes `import exios from '@indra211/exios'`. Named helpers: `isExiosError` (was `isAxiosError`), `isCancel`, `ExiosError`, `CanceledError`, `toFormData`, `mergeConfig`.
-2. Replace `CancelToken` with `AbortSignal`: pass `signal: controller.signal`. `CancelToken` is not implemented.
-3. Error codes are the axios strings (`ERR_BAD_REQUEST`, `ERR_BAD_RESPONSE`, `ERR_NETWORK`, `ECONNABORTED`, `ETIMEDOUT`, `ERR_CANCELED`, `ERR_BAD_OPTION_VALUE`) plus the new `ERR_CIRCUIT_OPEN`.
+2. `CancelToken` works as in axios (and is deprecated there too); prefer `signal: controller.signal`.
+3. Error codes are the axios strings (`ERR_BAD_REQUEST`, `ERR_BAD_RESPONSE`, `ERR_NETWORK`, `ECONNABORTED`, `ETIMEDOUT`, `ERR_CANCELED`, `ERR_BAD_OPTION_VALUE`, `ERR_NOT_SUPPORT`, `ERR_FR_TOO_MANY_REDIRECTS`) plus the new `ERR_CIRCUIT_OPEN`.
 4. The number of attempts made is `response.meta.attempts` (and `error.meta.attempts`). A request rejected by an open circuit has `attempts: 0`.
-5. `response.headers` is a plain lowercase-keyed object; `response.request` is the `Request` that was sent.
-6. Fetch-specific options replace Node transport options: `fetch` (custom implementation), `fetchOptions` (`cache`, `credentials`, `mode`, `redirect`, `referrer`, `referrerPolicy`, `integrity`, `keepalive`, `priority`) and `redirect`. `fetchOptions.credentials` is used as given; `withCredentials: true` forces `'include'`, and the default is `'same-origin'`.
+5. `response.headers` is a plain lowercase-keyed object; `response.request` is the adapter's request object (see Adapters).
+6. Node transport options (`proxy`, agents, `maxRedirects`, `socketPath`, `decompress`, ...) work on the `http` adapter. The `fetch` adapter adds `fetch` (custom implementation), `fetchOptions` (`cache`, `credentials`, `mode`, `redirect`, `referrer`, `referrerPolicy`, `integrity`, `keepalive`, `priority`) and `redirect`. `fetchOptions.credentials` is used as given; `withCredentials: true` forces `'include'`, and the default is `'same-origin'`.
 7. Any object body that is not `FormData`, `Blob`, `ArrayBuffer`/typed array, `ReadableStream` or `URLSearchParams` (including class instances and `Date`) is sent as JSON, like axios. Only plain objects and arrays are converted for `multipart/form-data` or `application/x-www-form-urlencoded`.
 8. If you used `axios-retry` or `opossum`, remove them: use the `retry` and `breaker` options below.
 
@@ -134,14 +181,9 @@ Also:
 
 ## Not supported
 
-- **Upload progress** (`onUploadProgress`): `fetch` cannot report it. Download progress (`onDownloadProgress`) is supported.
-- **Node transport options:** `httpAgent`, `httpsAgent`, `proxy`, `socketPath`, `maxRedirects`, `decompress`, `insecureHTTPParser`. Use `redirect: 'follow' | 'manual' | 'error'` instead.
-- **Node streams:** `responseType: 'stream'` returns a web `ReadableStream`, not a Node `Readable`. Aborting `signal` after the response resolved still stops the stream (reads reject with `CanceledError`); `timeout` covers only getting the response, not reading the stream. A stream body from an attempt that is retried is cancelled.
-- **`responseEncoding`:** ignored; text responses are always decoded as UTF-8.
-- **XSRF** cookie/header handling.
-- **Adapters:** there is a single transport, `fetch`. Inject a custom implementation with the `fetch` option.
-- **`CancelToken`:** use `AbortSignal`.
-- **Distributed or persisted breaker state.**
+- `maxRate` (bandwidth limits), `lookup` / `family` DNS options, HTTP/2 on the `http` adapter.
+- `redirect: 'manual' | 'error'` and `fetchOptions` on the `xhr` adapter (browsers' XHR always follows redirects); use `adapter: 'fetch'` when you need them.
+- Distributed or persisted breaker state.
 
 ## License
 

@@ -51,18 +51,24 @@ ${Object.entries(TYPE_EXPORTS)
 export = exios;
 `;
 
-const shared = { target: 'es2022', platform: 'neutral', clean: false } as const;
+const browser = { target: 'es2022', platform: 'neutral', clean: false } as const;
+const node = { target: 'node20', platform: 'node', clean: false } as const;
+// Replace the CJS namespace object with the callable instance itself.
+const cjsFooter = { js: 'module.exports = module.exports.default;' };
 
-// `npm run build` empties dist first (two configs build in parallel, so neither may clean).
+// `npm run build` empties dist first (the configs build in parallel, so none may clean).
+// Browser build (index.js / index.cjs): xhr + fetch, no node:* imports.
+// Node build (index.node.js / index.node.cjs): adds the node:http adapter. Both share index.d.ts / index.d.cts.
 export default defineConfig([
-  { ...shared, entry: ['src/index.ts'], format: ['esm'], dts: true },
+  { ...browser, entry: ['src/index.ts'], format: ['esm'], dts: true },
   {
-    ...shared,
+    ...browser,
     entry: { index: 'src/cjs.ts' },
     format: ['cjs'],
     dts: false,
-    // Replace the namespace object with the callable instance itself.
-    footer: { js: 'module.exports = module.exports.default;' },
+    footer: cjsFooter,
     onSuccess: () => writeFile('dist/index.d.cts', dcts),
   },
+  { ...node, entry: { 'index.node': 'src/node.ts' }, format: ['esm'], dts: false },
+  { ...node, entry: { 'index.node': 'src/cjs.node.ts' }, format: ['cjs'], dts: false, footer: cjsFooter },
 ]);

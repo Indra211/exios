@@ -19,7 +19,7 @@
   ],
   "exclude": [
     "src/adapters/http",
-    "src/index.node.ts",
+    "src/node.ts",
     "src/cjs.node.ts"
   ]
 }
