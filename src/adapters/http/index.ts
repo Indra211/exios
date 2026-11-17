@@ -13,6 +13,7 @@ import {
 } from "../shared";
 import { type NodeBody, toNodeBody } from "./body";
 import { decompressStream } from "./decompress";
+import { applyProxy, resolveProxy } from "./proxy";
 import { canReplay, nextRedirect } from "./redirect";
 
 const CHUNK = 64 * 1024;
@@ -33,11 +34,13 @@ export function requestOptions(hop: Hop, config: InternalConfig): http.RequestOp
     hostname: hop.url.hostname.replace(/^\[|\]$/g, ""),
     port: hop.url.port || (isHttps ? 443 : 80),
     path: hop.url.pathname + hop.url.search,
-    headers: hop.headers,
+    headers: { ...hop.headers },
     agent: (isHttps ? config.httpsAgent : config.httpAgent) as http.Agent | undefined,
   };
   if (config.socketPath) opts.socketPath = config.socketPath;
   if (config.insecureHTTPParser !== undefined) opts.insecureHTTPParser = config.insecureHTTPParser;
+  const proxy = config.socketPath ? null : resolveProxy(hop.url, config);
+  if (proxy) applyProxy(opts, hop.url, proxy, config);
   if (hop.url.username || hop.url.password) {
     opts.auth = `${decodeURIComponent(hop.url.username)}:${decodeURIComponent(hop.url.password)}`;
   }
@@ -226,7 +229,9 @@ export async function httpAdapter(config: InternalConfig): Promise<ExiosResponse
         incoming.resume(); // drain the 3xx body
         const options = requestOptions(next, config);
         config.beforeRedirect?.(options as Record<string, any>, { headers: resHeaders, statusCode: status });
-        next.headers = options.headers as Record<string, string>;
+        // Keep beforeRedirect's header changes; host / proxy auth are recomputed for each hop.
+        const { host: _h, "proxy-authorization": _p, ...kept } = options.headers as Record<string, string>;
+        next.headers = kept;
         return go(next, options);
       }
       const rawLength = Number(incoming.headers["content-length"]);

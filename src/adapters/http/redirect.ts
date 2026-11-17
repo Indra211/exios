@@ -18,7 +18,10 @@ export function nextRedirect(
   const url = new URL(location, hop.url);
   const headers = { ...hop.headers };
   let { method, body } = hop;
-  if ((status === 303 && method !== "HEAD") || ((status === 301 || status === 302) && method === "POST")) {
+  if (
+    (status === 303 && method !== "HEAD") ||
+    ((status === 301 || status === 302) && method === "POST")
+  ) {
     method = "GET";
     body = {};
     for (const h of BODY_HEADERS) delete headers[h];
