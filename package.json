@@ -1,6 +1,6 @@
 {
   "name": "@indra211/exios",
-  "version": "2.0.1",
+  "version": "3.0.0",
   "description": "Zero-dependency axios-compatible HTTP client (XHR in browsers, Node http in Node, fetch fallback) with retry and a circuit breaker.",
   "license": "MIT",
   "author": {
