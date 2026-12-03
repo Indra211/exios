@@ -97,7 +97,7 @@ await exios.get(url, {
 - `response.request` / `error.request` are the adapter's request object (typed `any`), not always a `Request`.
 - `responseEncoding` is now honoured (it was ignored).
 
-## Behaviour changes since 2.0.1 (unreleased)
+## Breaking changes in 3.0.0
 
 - `error.toJSON()` now redacts credentials, sensitive header values and the request body (see [Error diagnostics](#error-diagnostics)). The shape is unchanged; code that read a secret back out of serialized errors will now see `"[REDACTED]"`.
 - `response.meta` and `error.meta` gain optional fields (`requestId`, `correlationId`, `durationMs`, …). Tests that compare `meta` with an exact `toEqual({ attempts: 1 })` need `toMatchObject`.
