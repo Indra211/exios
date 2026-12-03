@@ -32,6 +32,9 @@ export type Ticket = {
   at: number;
 };
 
+/** Internal observer for state transitions (instance events); runs after `onStateChange`. */
+export type TransitionHook = (key: string, from: BreakerState, to: BreakerState) => void;
+
 export class CircuitBreaker {
   private _state: BreakerState = "closed";
   private epoch = 0;
@@ -46,6 +49,7 @@ export class CircuitBreaker {
     private readonly key: string,
     private readonly cfg: BreakerConfig,
     private readonly now: () => number = Date.now,
+    private readonly onTransition?: TransitionHook,
   ) {}
 
   /** Stored state; open -> half-open happens lazily on `acquire` (no timers). */
@@ -162,6 +166,7 @@ export class CircuitBreaker {
     } catch {
       // a throwing observer must not break breaker state handling
     }
+    this.onTransition?.(this.key, from, to); // EventHub isolates its own listeners
   }
 }
 
@@ -171,6 +176,7 @@ export class BreakerRegistry {
   constructor(
     private readonly getConfig: () => false | BreakerConfig,
     private readonly now: () => number = Date.now,
+    private readonly onTransition?: TransitionHook,
   ) {}
 
   get(key: string): CircuitBreaker | null {
@@ -178,7 +184,7 @@ export class BreakerRegistry {
     if (cfg === false) return null;
     let b = this.breakers.get(key);
     if (!b) {
-      b = new CircuitBreaker(key, cfg, this.now);
+      b = new CircuitBreaker(key, cfg, this.now, this.onTransition);
       this.breakers.set(key, b);
     }
     return b;

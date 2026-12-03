@@ -157,6 +157,15 @@ export interface ExiosRequestConfig<D = any> {
   redirect?: RequestRedirect;
   retry?: false | Partial<RetryConfig>;
   breaker?: false | Partial<BreakerConfig>;
+  /** Id of this logical request (retries share it). Generated when not set. */
+  requestId?: string;
+  /** Id that ties this request to a wider operation; often set on an instance. */
+  correlationId?: string;
+  /**
+   * Send `correlationId` (or `requestId` when there is none) in this header, e.g. "x-correlation-id".
+   * Off by default: an extra header can trigger a CORS preflight. A header the caller already set wins.
+   */
+  correlationIdHeader?: string;
 }
 /**
  * Type of `instance.defaults`: like a request config, but every header bucket, `retry` and `breaker`
@@ -177,6 +186,8 @@ export interface InternalConfig<D = any> extends Omit<
 > {
   method: Lowercase<Method>;
   headers: Record<string, string>; // flattened, lowercase keys
+  /** Always set by the time a request reaches an adapter. */
+  requestId?: string;
   retry: false | RetryConfig;
   breaker: false | BreakerConfig;
 }
@@ -188,5 +199,28 @@ export interface ExiosResponse<T = any, D = any> {
   config: InternalConfig<D>;
   /** XMLHttpRequest (xhr), ClientRequest (http) or Request (fetch). */
   request: any;
-  meta: { attempts: number };
+  meta: ResponseMeta;
+}
+
+/** Diagnostics attached to a response. Fields other than `attempts` are set by exios ≥ 3. */
+export interface ResponseMeta {
+  /** Attempts made, retries included. */
+  attempts: number;
+  requestId?: string;
+  correlationId?: string;
+  /** Whole logical request, retries and backoff included (ms). */
+  durationMs?: number;
+  /** The final attempt only (ms). */
+  responseTimeMs?: number;
+}
+
+/** Diagnostics attached to an ExiosError. Fields other than `attempts` are set by exios ≥ 3. */
+export interface ErrorMeta {
+  attempts: number;
+  requestId?: string;
+  correlationId?: string;
+  method?: Lowercase<Method>;
+  /** baseURL + url, without the serialized `params`. */
+  url?: string;
+  durationMs?: number;
 }

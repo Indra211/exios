@@ -38,6 +38,19 @@ const TYPE_EXPORTS: Record<string, [string, string]> = {
   ResponseType: ['', ''],
   RetryConfig: ['', ''],
   Transformer: ['', ''],
+  CanceledEvent: ['', ''],
+  CircuitEvent: ['', ''],
+  ErrorEvent: ['', ''],
+  ErrorMeta: ['', ''],
+  ExiosEventListener: ['<K extends Pkg.ExiosEventName>', '<K>'],
+  ExiosEventMap: ['', ''],
+  ExiosEventName: ['', ''],
+  RequestEvent: ['', ''],
+  RequestEventBase: ['', ''],
+  ResponseEvent: ['', ''],
+  ResponseMeta: ['', ''],
+  RetryEvent: ['', ''],
+  TimeoutEvent: ['', ''],
 };
 
 const dcts = `import type * as Pkg from './index.js' with { 'resolution-mode': 'import' };

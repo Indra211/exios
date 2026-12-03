@@ -1,3 +1,4 @@
+import { isCancel, isExiosError } from "../errors/ExiosError";
 import { BreakerRegistry } from "../resilience/breaker";
 import type {
   BreakerState,
@@ -13,7 +14,13 @@ import {
   DEFAULT_BREAKER,
   DEFAULT_RETRY,
 } from "./defaults";
-import { dispatchRequest } from "./dispatchRequest";
+import { type DispatchObserver, dispatchRequest } from "./dispatchRequest";
+import {
+  EventHub,
+  type ExiosEventListener,
+  type ExiosEventName,
+  type RequestEventBase,
+} from "./events";
 import { HEADER_BUCKETS, normalizeHeaders } from "./headers";
 import {
   type InterceptorHandler,
@@ -25,9 +32,17 @@ import {
   mergeConfig,
   resolveConfig,
 } from "./mergeConfig";
+import { createRequestId } from "./requestId";
 import { resolveBreaker } from "./resilienceConfig";
 
 type Cfg<D> = ExiosRequestConfig<D>;
+
+const CIRCUIT_EVENTS = {
+  open: "circuitOpen",
+  "half-open": "circuitHalfOpen",
+  closed: "circuitClose",
+} as const;
+const TIMEOUT_CODES = new Set(["ECONNABORTED", "ETIMEDOUT"]);
 
 const isThenable = (v: unknown): v is PromiseLike<unknown> =>
   typeof v === "object" &&
@@ -42,13 +57,22 @@ export class Exios {
   };
   breaker: { state(key: string): BreakerState; reset(key?: string): void };
   private readonly registry: BreakerRegistry;
+  private readonly events = new EventHub();
 
   constructor(defaults: ExiosDefaults) {
     this.defaults = defaults;
     // Reads the CURRENT instance breaker config each time a breaker is created for a new key
     // (undefined fields keep the defaults; invalid values reject with ERR_BAD_OPTION_VALUE).
-    this.registry = new BreakerRegistry(() =>
-      resolveBreaker(this.defaults.breaker),
+    this.registry = new BreakerRegistry(
+      () => resolveBreaker(this.defaults.breaker),
+      Date.now,
+      (key, from, to) =>
+        this.events.emit(CIRCUIT_EVENTS[to], () => ({
+          key,
+          from,
+          to,
+          timestamp: Date.now(),
+        })),
     );
     this.breaker = {
       state: (key) => this.registry.state(key),
@@ -76,8 +100,7 @@ export class Exios {
       requestChain.unshift(h);
     });
     // Interceptors may have edited headers/method/retry/breaker: re-normalise and re-validate first.
-    const dispatch = (c: InternalConfig) =>
-      dispatchRequest(finalizeConfig(c), this.registry);
+    const dispatch = (c: InternalConfig) => this.dispatch(finalizeConfig(c));
 
     let promise: Promise<any>;
     if (synchronous) {
@@ -95,6 +118,105 @@ export class Exios {
       promise = promise.then(h.fulfilled ?? undefined, h.rejected ?? undefined);
     });
     return promise;
+  }
+
+  /** Subscribe to a lifecycle event; returns a function that unsubscribes. */
+  on<K extends ExiosEventName>(name: K, listener: ExiosEventListener<K>): () => void {
+    return this.events.on(name, listener);
+  }
+
+  /** Like `on`, but the listener runs at most once. */
+  once<K extends ExiosEventName>(name: K, listener: ExiosEventListener<K>): () => void {
+    return this.events.once(name, listener);
+  }
+
+  /** Remove one listener, or every listener of `name` when `listener` is omitted. */
+  off<K extends ExiosEventName>(name: K, listener?: ExiosEventListener<K>): void {
+    this.events.off(name, listener);
+  }
+
+  /** Ids, correlation header, timing, error context and lifecycle events around dispatchRequest. */
+  private async dispatch(config: InternalConfig): Promise<ExiosResponse> {
+    const requestId = (config.requestId ??= createRequestId());
+    const { correlationId } = config;
+    const header = config.correlationIdHeader?.toLowerCase();
+    if (header && config.headers[header] === undefined)
+      config.headers = { ...config.headers, [header]: correlationId ?? requestId };
+
+    const hub = this.events;
+    const url = buildFullPath(config.baseURL, config.url, config.allowAbsoluteUrls);
+    const base = (): RequestEventBase => ({
+      requestId,
+      correlationId,
+      method: config.method,
+      url,
+      config,
+      timestamp: Date.now(),
+    });
+    const start = Date.now();
+    const observer: DispatchObserver = {
+      onRetry: (o) =>
+        hub.emit("retry", () => ({
+          ...base(),
+          attempt: o.attempt,
+          delayMs: o.delayMs,
+          error: o.error,
+          status: o.response?.status ?? o.error?.response?.status,
+        })),
+      onAttemptError: (attempt, error) => {
+        if (TIMEOUT_CODES.has(error.code ?? ""))
+          hub.emit("timeout", () => ({
+            ...base(),
+            attempt,
+            timeoutMs: config.timeout ?? 0,
+            error,
+          }));
+      },
+    };
+
+    hub.emit("request", base);
+    try {
+      const response = await dispatchRequest(config, this.registry, observer);
+      const durationMs = Date.now() - start;
+      const meta = response.meta;
+      meta.requestId = requestId;
+      if (correlationId !== undefined) meta.correlationId = correlationId;
+      meta.durationMs = durationMs;
+      hub.emit("response", () => ({
+        ...base(),
+        response,
+        status: response.status,
+        attempts: meta.attempts,
+        durationMs,
+        responseTimeMs: meta.responseTimeMs ?? durationMs,
+      }));
+      return response;
+    } catch (e) {
+      const durationMs = Date.now() - start;
+      let attempts = 0;
+      if (isExiosError(e)) {
+        const meta = e.meta;
+        meta.requestId ??= requestId;
+        if (correlationId !== undefined) meta.correlationId ??= correlationId;
+        meta.method ??= config.method;
+        meta.url ??= url;
+        meta.durationMs ??= durationMs;
+        attempts = meta.attempts;
+      }
+      if (isCancel(e)) {
+        hub.emit("canceled", () => ({ ...base(), error: e, attempts, durationMs }));
+      } else {
+        hub.emit("error", () => ({
+          ...base(),
+          error: e,
+          code: isExiosError(e) ? e.code : undefined,
+          status: isExiosError(e) ? (e.status ?? e.response?.status) : undefined,
+          attempts,
+          durationMs,
+        }));
+      }
+      throw e;
+    }
   }
 
   /** Runs every request interceptor in this tick with promise-chain semantics, then dispatches. */
@@ -234,6 +356,9 @@ export class Exios {
 
 const METHODS = [
   "request",
+  "on",
+  "once",
+  "off",
   "getUri",
   "get",
   "delete",

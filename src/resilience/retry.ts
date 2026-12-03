@@ -46,6 +46,8 @@ export function defaultSleep(ms: number, signal?: AbortSignal): Promise<void> {
 
 export interface RetryHooks {
   beforeRetry?: () => void;
+  /** Internal observer (instance `retry` event); runs after `cfg.onRetry`. */
+  onRetry?: (ctx: Outcome & { attempt: number; delayMs: number }) => void;
   signal?: AbortSignal;
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
   random?: () => number;
@@ -116,6 +118,7 @@ export async function runWithRetry(
     cancelBody(outcome.response?.data);
     if (hooks.signal?.aborted) throw abortError(hooks.signal);
     cfg.onRetry?.({ ...outcome, attempt: attempts, delayMs: delay });
+    hooks.onRetry?.({ ...outcome, attempt: attempts, delayMs: delay });
     await sleep(delay, hooks.signal);
     hooks.beforeRetry?.();
   }

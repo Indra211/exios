@@ -97,6 +97,12 @@ await exios.get(url, {
 - `response.request` / `error.request` are the adapter's request object (typed `any`), not always a `Request`.
 - `responseEncoding` is now honoured (it was ignored).
 
+## Behaviour changes since 2.0.1 (unreleased)
+
+- `error.toJSON()` now redacts credentials, sensitive header values and the request body (see [Error diagnostics](#error-diagnostics)). The shape is unchanged; code that read a secret back out of serialized errors will now see `"[REDACTED]"`.
+- `response.meta` and `error.meta` gain optional fields (`requestId`, `correlationId`, `durationMs`, …). Tests that compare `meta` with an exact `toEqual({ attempts: 1 })` need `toMatchObject`.
+- Retry, breaker, error codes and error messages are unchanged.
+
 ## Migrating from axios
 
 1. Swap the import: `import axios from 'axios'` becomes `import exios from '@indra211/exios'`. Named helpers: `isExiosError` (was `isAxiosError`), `isCancel`, `ExiosError`, `CanceledError`, `toFormData`, `mergeConfig`.
@@ -156,6 +162,73 @@ The open to half-open move is lazy: it happens when the next request arrives, so
 
 Breaker options are validated like retry options: `failureThreshold`, `resetTimeoutMs`, `minRequests` and `windowMs` must be `> 0`, `failureRateThreshold` must be in `(0, 1]`, and `halfOpenMaxRequests` and `successThreshold` must be `>= 1`. Invalid values reject with `ERR_BAD_OPTION_VALUE`; `undefined` keeps the default. Relative and protocol-relative URLs are keyed by their origin resolved against `location` in browsers.
 
+## Observability and diagnostics
+
+### Request and correlation IDs
+
+Every logical request gets a `requestId`: a UUID from `crypto.randomUUID()` where that exists, otherwise a unique fallback. Retries share it. You can pass your own, and request interceptors can read or replace it. `correlationId` is yours to set, usually on an instance, to tie requests to a wider operation.
+
+```js
+const api = exios.create({
+  baseURL: "https://api.example.com",
+  correlationId: "checkout-7f3a",
+  correlationIdHeader: "x-correlation-id", // opt-in: off by default
+});
+const res = await api.get("/cart");
+res.meta; // { attempts, requestId, correlationId, durationMs, responseTimeMs }
+```
+
+IDs are **not** sent to the server unless you set `correlationIdHeader`. An extra header can trigger a CORS preflight in browsers. The header carries `correlationId`, or `requestId` when there is none. A header you set yourself always wins.
+
+`durationMs` covers the whole logical request: breaker gate, every attempt and the backoff sleeps. `responseTimeMs` covers the final attempt only. Neither includes request or response interceptors. For `responseType: 'stream'`, timing stops when the headers arrive.
+
+### Error diagnostics
+
+Error messages and codes are unchanged from axios. Errors that reach your code carry context in `error.meta`:
+
+```js
+try {
+  await api.get("/users/1");
+} catch (err) {
+  err.code;  // 'ERR_BAD_REQUEST', 'ERR_NETWORK', 'ECONNABORTED', 'ERR_CIRCUIT_OPEN', ...
+  err.meta;  // { attempts, requestId, correlationId, method, url, durationMs }
+  err.cause; // the original error (e.g. the ECONNREFUSED system error) for network failures
+}
+```
+
+`meta.url` is `baseURL + url` without the serialized `params`. A query string you wrote into `url` yourself is kept.
+
+`error.toJSON()` (and so `JSON.stringify(error)`) is **log-safe**: the values of `Authorization`, `Proxy-Authorization`, `Cookie`, `Set-Cookie`, `X-Api-Key`, `X-Auth-Token`, `X-XSRF-Token` and `X-CSRF-Token`, `auth.password`, proxy credentials and the request body are replaced with `"[REDACTED]"`. The error object itself (`error.config`) is not modified.
+
+### Lifecycle events
+
+```ts
+const off = api.on("retry", (e) => {
+  console.log(e.requestId, `attempt ${e.attempt} failed (${e.status ?? e.error?.code}), retrying in ${e.delayMs}ms`);
+});
+api.once("circuitOpen", (e) => alert(`${e.key} is down`));
+off();                  // unsubscribe one listener
+api.off("retry");       // or remove every listener of an event
+```
+
+| Event             | When                                                                         | Payload (besides `requestId`, `correlationId`, `method`, `url`, `config`, `timestamp`) |
+| ----------------- | ---------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| `request`         | Once per logical request, after request interceptors, before the breaker     | none                                                                                   |
+| `retry`           | Before each backoff sleep                                                    | `attempt` (the one that failed), `delayMs`, `error?`, `status?`                        |
+| `timeout`         | Every time an attempt times out (it may then be retried)                     | `attempt`, `timeoutMs`, `error`                                                        |
+| `response`        | Final success, before response interceptors                                  | `response`, `status`, `attempts`, `durationMs`, `responseTimeMs`                       |
+| `error`           | Final failure, cancellations excluded                                        | `error`, `code?`, `status?`, `attempts`, `durationMs`                                  |
+| `canceled`        | The request was canceled (`signal` or `CancelToken`)                         | `error`, `attempts`, `durationMs`                                                      |
+| `circuitOpen`     | A breaker opened                                                             | `key`, `from`, `to`, `timestamp` only                                                  |
+| `circuitHalfOpen` | A breaker moved to half-open (lazily, when the next request arrives)         | same                                                                                   |
+| `circuitClose`    | A breaker closed                                                             | same                                                                                   |
+
+- Payloads are typed (`ExiosEventMap`) and are built only when the event has a listener, so unused events cost nothing.
+- Listeners run synchronously. A listener that throws is reported with `console.error` and never affects the request or other listeners.
+- Listeners belong to one instance. `create()` does not copy them, just as it does not copy interceptors.
+- A request rejected by a request interceptor never dispatches, so it emits no events.
+- `retry.onRetry` and `breaker.onStateChange` keep working as before, and run before the events.
+
 ## Behavior rules
 
 These are deliberate and tested.
@@ -182,6 +255,22 @@ Also:
 - `maxRate` (bandwidth limits), `lookup` / `family` DNS options, HTTP/2 on the `http` adapter.
 - `redirect: 'manual' | 'error'` and `fetchOptions` on the `xhr` adapter (browsers' XHR always follows redirects); use `adapter: 'fetch'` when you need them.
 - Distributed or persisted breaker state.
+
+## Development: browser tests
+
+| Script | Browsers |
+| --- | --- |
+| `npm run test:browser` | Chromium, WebKit (Playwright engines, headless) |
+| `npm run test:browser:all` | Chromium, Firefox, WebKit (used in CI) |
+| `npm run test:browser:edge` | the real Microsoft Edge app installed on your machine |
+| `npm run test:browser:safari` | the real Safari app: **experimental, not working yet** (see below) |
+| `npm run test:browser:mac` | Chromium, WebKit, Firefox and real Edge |
+
+Real Safari is driven by macOS's built-in `safaridriver`. It does not work yet: Safari opens, but the test page never connects back to Vitest. WebKit (Safari's engine) is covered by the other scripts. One-time setup if you want to work on it:
+
+1. In Safari: Settings > Advanced > tick "Show features for web developers".
+2. Settings > Developer > tick "Allow remote automation".
+3. In a terminal: `safaridriver --enable` (asks for your password).
 
 ## Author
 

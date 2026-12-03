@@ -1,4 +1,5 @@
-import type { ExiosResponse, InternalConfig } from "../types";
+import { redactConfig } from "../core/redact";
+import type { ErrorMeta, ExiosResponse, InternalConfig } from "../types";
 
 export class ExiosError<T = any, D = any> extends Error {
   static readonly ERR_BAD_REQUEST = "ERR_BAD_REQUEST";
@@ -18,7 +19,7 @@ export class ExiosError<T = any, D = any> extends Error {
   response?: ExiosResponse<T, D>;
   status?: number;
   readonly isExiosError = true as const;
-  meta: { attempts: number } = { attempts: 0 };
+  meta: ErrorMeta = { attempts: 0 };
 
   constructor(
     message: string,
@@ -37,13 +38,14 @@ export class ExiosError<T = any, D = any> extends Error {
     this.status = response?.status;
   }
 
+  /** Log-safe: credentials, sensitive headers (Authorization, Cookie, API keys) and the body are redacted. */
   toJSON(): Record<string, unknown> {
     return {
       message: this.message,
       name: this.name,
       code: this.code,
       status: this.status,
-      config: this.config,
+      config: redactConfig(this.config),
       meta: this.meta,
       stack: this.stack,
     };

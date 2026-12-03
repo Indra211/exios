@@ -8,7 +8,7 @@ import {
   defaultIsFailure,
   type Ticket,
 } from "../resilience/breaker";
-import { runWithRetry } from "../resilience/retry";
+import { type RetryHooks, runWithRetry } from "../resilience/retry";
 import type { ExiosResponse, InternalConfig } from "../types";
 import { buildFullPath } from "./buildURL";
 
@@ -32,10 +32,18 @@ export function defaultBreakerKey(config: InternalConfig): string {
   }
 }
 
+/** Internal per-request observer (instance events). Every hook is optional and must not throw. */
+export interface DispatchObserver {
+  onRetry?: RetryHooks["onRetry"];
+  /** An attempt failed with an ExiosError (timeouts included); `attempt` starts at 1. */
+  onAttemptError?: (attempt: number, error: ExiosError) => void;
+}
+
 /** Breaker gate → retry loop → single attempts → validateStatus. */
 export async function dispatchRequest(
   config: InternalConfig,
   registry: BreakerRegistry,
+  observer?: DispatchObserver,
 ): Promise<ExiosResponse> {
   // cancelToken joins the user's signal once per logical request: every attempt, the retry sleep
   // and the breaker release path then see it.
@@ -56,6 +64,7 @@ export async function dispatchRequest(
       const response = await dispatchRequest(
         { ...config, signal: joined.signal, cancelToken: undefined },
         registry,
+        observer,
       );
       // A stream body outlives this call: keep the token linked until the stream is done.
       if (isStreamBody(response.data)) {
@@ -80,6 +89,7 @@ export async function dispatchRequest(
   const ticket: Ticket | undefined = breaker?.acquire(config); // CircuitOpenError propagates (meta.attempts 0)
 
   let attempts = 0;
+  let responseTimeMs: number | undefined;
   try {
     let adapter: ReturnType<typeof resolveAdapter>;
     try {
@@ -92,8 +102,23 @@ export async function dispatchRequest(
     try {
       result = await runWithRetry(
         () => {
-          attempts++;
-          return adapter(config);
+          const n = ++attempts;
+          const t0 = Date.now();
+          const failed = (e: unknown): never => {
+            responseTimeMs = Date.now() - t0;
+            if (isExiosError(e)) observer?.onAttemptError?.(n, e);
+            throw e;
+          };
+          let result: Promise<ExiosResponse>;
+          try {
+            result = Promise.resolve(adapter(config)); // custom adapters may return a plain value
+          } catch (e) {
+            return failed(e); // or throw synchronously
+          }
+          return result.then((r) => {
+            responseTimeMs = Date.now() - t0;
+            return r;
+          }, failed);
         },
         ticket?.probe ? false : config.retry, // half-open probes get exactly one attempt
         config,
@@ -101,6 +126,7 @@ export async function dispatchRequest(
           signal: config.signal,
           beforeRetry:
             breaker && ticket ? () => breaker.check(ticket) : undefined,
+          onRetry: observer?.onRetry,
         },
       );
     } catch (e) {
@@ -123,6 +149,7 @@ export async function dispatchRequest(
     if (outcome.error) throw outcome.error;
     const response = outcome.response!;
     response.meta.attempts = attempts;
+    if (responseTimeMs !== undefined) response.meta.responseTimeMs = responseTimeMs;
     const { status } = response;
     if (config.validateStatus && !config.validateStatus(status)) {
       const err = new ExiosError(

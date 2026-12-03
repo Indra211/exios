@@ -59,6 +59,7 @@ export type {
   BreakerState,
   ExiosDefaults,
   ExiosRequestConfig,
+  ErrorMeta,
   ExiosResponse,
   HeadersDefaults,
   HeaderValue,
@@ -69,9 +70,23 @@ export type {
   ProxyConfig,
   RawHeaders,
   RequestBreakerOverride,
+  ResponseMeta,
   ResponseType,
   RetryConfig,
   Transformer,
 } from "./types";
 export type { Canceler, CancelTokenSource } from "./cancel/CancelToken";
+export type {
+  CanceledEvent,
+  CircuitEvent,
+  ErrorEvent,
+  ExiosEventListener,
+  ExiosEventMap,
+  ExiosEventName,
+  RequestEvent,
+  RequestEventBase,
+  ResponseEvent,
+  RetryEvent,
+  TimeoutEvent,
+} from "./core/events";
 export default exios;
