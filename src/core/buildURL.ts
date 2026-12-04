@@ -75,5 +75,17 @@ export function buildFullPath(
   if (!baseURL) return u;
   if (allowAbsoluteUrls && ABSOLUTE_URL.test(u)) return u;
   if (!u) return baseURL;
-  return `${baseURL.replace(/\/+$/, "")}/${u.replace(/^\/+/, "")}`;
+  return `${trimSlashes(baseURL, "end")}/${trimSlashes(u, "start")}`;
+}
+
+/** Strip leading or trailing slashes in linear time (`/\/+$/` is quadratic on long slash runs). */
+function trimSlashes(s: string, side: "start" | "end"): string {
+  if (side === "start") {
+    let i = 0;
+    while (s.charCodeAt(i) === 47) i++;
+    return s.slice(i);
+  }
+  let j = s.length;
+  while (j > 0 && s.charCodeAt(j - 1) === 47) j--;
+  return s.slice(0, j);
 }

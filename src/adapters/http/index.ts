@@ -16,6 +16,8 @@ import { decompressStream } from "./decompress";
 import { applyProxy, resolveProxy, TLS_TO_PROXY, TunnelAgent } from "./proxy";
 import { canReplay, nextRedirect } from "./redirect";
 
+const SUPPORTED_PROTOCOLS = new Set(["http:", "https:"]);
+
 const CHUNK = 64 * 1024;
 const DEFAULT_ACCEPT_ENCODING = "gzip, compress, deflate, br";
 
@@ -129,6 +131,8 @@ export async function httpAdapter(config: InternalConfig): Promise<ExiosResponse
     e.cause = err;
     throw e;
   }
+  if (!SUPPORTED_PROTOCOLS.has(url.protocol))
+    throw new ExiosError(`Unsupported protocol ${url.protocol}`, ExiosError.ERR_BAD_REQUEST, config);
   const hop: Hop = { url, method: prepared.method, headers, body };
 
   return new Promise<ExiosResponse>((resolve, reject) => {
@@ -231,9 +235,30 @@ export async function httpAdapter(config: InternalConfig): Promise<ExiosResponse
     async function onResponse(incoming: IncomingMessage): Promise<void> {
       const resHeaders = headersOf(incoming);
       const status = incoming.statusCode ?? 0;
-      const next = maxRedirects > 0
-        ? nextRedirect(current, status, incoming.headers.location)
-        : null;
+      let next: Hop | null = null;
+      if (maxRedirects > 0) {
+        try {
+          next = nextRedirect(current, status, incoming.headers.location);
+        } catch (err) {
+          incoming.resume();
+          const e = new ExiosError(
+            `Invalid redirect location: ${incoming.headers.location}`,
+            ExiosError.ERR_BAD_RESPONSE,
+            config,
+            req,
+          );
+          e.cause = err;
+          return fail(e);
+        }
+      }
+      // Only http(s) hops: a redirect to file:, ftp:, data: … would otherwise be sent as plain http
+      // (file:///x becomes a request to localhost:80).
+      if (next && !SUPPORTED_PROTOCOLS.has(next.url.protocol)) {
+        incoming.resume();
+        return fail(
+          new ExiosError(`Unsupported protocol ${next.url.protocol}`, ExiosError.ERR_BAD_REQUEST, config, req),
+        );
+      }
       // A redirect that would resend a one-shot (already consumed) body is returned instead.
       if (next && canReplay(next)) {
         if (++redirects > maxRedirects) {
