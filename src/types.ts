@@ -31,6 +31,12 @@ export type HeadersDefaults = { common: Record<string, HeaderValue> } & Record<
   Record<string, HeaderValue>
 >;
 
+/**
+ * Option object where every field may be omitted or set to `undefined` (= keep the default), so it
+ * also type-checks under `exactOptionalPropertyTypes`.
+ */
+export type Options<T> = { [K in keyof T]?: T[K] | undefined };
+
 export type AdapterName = "xhr" | "http" | "fetch";
 export type AdapterFn = (config: InternalConfig) => Promise<ExiosResponse>;
 export type AdapterConfig = AdapterName | AdapterFn | Array<AdapterName | AdapterFn>;
@@ -76,7 +82,7 @@ export interface BreakerConfig {
 export type BreakerState = "closed" | "open" | "half-open";
 export type RequestBreakerOverride =
   | false
-  | Pick<Partial<BreakerConfig>, "key" | "isFailure">;
+  | Pick<Options<BreakerConfig>, "key" | "isFailure">;
 
 export interface ProgressEvent {
   loaded: number;
@@ -97,94 +103,98 @@ export type Transformer = (
 ) => any;
 
 export interface ExiosRequestConfig<D = any> {
-  url?: string;
-  method?: Method;
-  baseURL?: string;
-  allowAbsoluteUrls?: boolean;
+  url?: string | undefined;
+  method?: Method | undefined;
+  baseURL?: string | undefined;
+  allowAbsoluteUrls?: boolean | undefined;
   headers?:
     | RawHeaders
     | (Partial<HeadersDefaults> &
-        Record<string, HeaderValue | Record<string, HeaderValue>>);
-  params?: any;
+        Record<string, HeaderValue | Record<string, HeaderValue>>)
+    | undefined;
+  params?: any | undefined;
   paramsSerializer?:
     | ((params: any) => string)
     | {
         serialize?: (p: any) => string;
         indexes?: boolean | null;
         encode?: (s: string) => string;
-      };
-  data?: D;
-  transformRequest?: Transformer | Transformer[];
-  transformResponse?: Transformer | Transformer[];
-  timeout?: number;
-  timeoutErrorMessage?: string;
-  withCredentials?: boolean;
-  auth?: { username: string; password: string };
-  responseType?: ResponseType;
-  responseEncoding?: string;
-  validateStatus?: ((status: number) => boolean) | null;
-  signal?: AbortSignal;
-  onDownloadProgress?: (e: ProgressEvent) => void;
-  maxContentLength?: number;
-  maxBodyLength?: number;
-  transitional?: { silentJSONParsing?: boolean; clarifyTimeoutError?: boolean };
-  adapter?: AdapterConfig;
-  onUploadProgress?: (e: ProgressEvent) => void;
-  xsrfCookieName?: string;
-  xsrfHeaderName?: string;
-  withXSRFToken?: boolean | ((config: InternalConfig) => boolean | undefined);
+      }
+    | undefined;
+  data?: D | undefined;
+  transformRequest?: Transformer | Transformer[] | undefined;
+  transformResponse?: Transformer | Transformer[] | undefined;
+  timeout?: number | undefined;
+  timeoutErrorMessage?: string | undefined;
+  withCredentials?: boolean | undefined;
+  auth?: { username: string; password: string } | undefined;
+  responseType?: ResponseType | undefined;
+  responseEncoding?: string | undefined;
+  validateStatus?: (((status: number) => boolean) | null) | undefined;
+  signal?: AbortSignal | undefined;
+  onDownloadProgress?: ((e: ProgressEvent) => void) | undefined;
+  maxContentLength?: number | undefined;
+  maxBodyLength?: number | undefined;
+  transitional?: { silentJSONParsing?: boolean; clarifyTimeoutError?: boolean } | undefined;
+  adapter?: AdapterConfig | undefined;
+  onUploadProgress?: ((e: ProgressEvent) => void) | undefined;
+  xsrfCookieName?: string | undefined;
+  xsrfHeaderName?: string | undefined;
+  withXSRFToken?: (boolean | ((config: InternalConfig) => boolean | undefined)) | undefined;
   /** @deprecated Use `signal` (AbortController), as in axios. */
-  cancelToken?: CancelToken;
+  cancelToken?: CancelToken | undefined;
   /** Node http adapter: proxy server, or `false` to ignore HTTP(S)_PROXY env vars. */
-  proxy?: ProxyConfig | false;
+  proxy?: ProxyConfig | false | undefined;
   /** Node http adapter: `http.Agent` used for http: URLs. */
-  httpAgent?: unknown;
+  httpAgent?: unknown | undefined;
   /** Node http adapter: `https.Agent` used for https: URLs. */
-  httpsAgent?: unknown;
+  httpsAgent?: unknown | undefined;
   /** Node http adapter: redirects to follow (default 21; 0 = return the 3xx). */
-  maxRedirects?: number;
+  maxRedirects?: number | undefined;
   beforeRedirect?: (
-    options: Record<string, any>,
-    responseDetails: { headers: Record<string, string | string[]>; statusCode: number },
-  ) => void;
+    (
+      options: Record<string, any>,
+      responseDetails: { headers: Record<string, string | string[]>; statusCode: number },
+    ) => void
+  ) | undefined;
   /** Node http adapter: unix socket path. */
-  socketPath?: string | null;
+  socketPath?: string | null | undefined;
   /** Node http adapter: decode gzip/deflate/br responses (default true). */
-  decompress?: boolean;
-  insecureHTTPParser?: boolean;
-  fetch?: typeof fetch;
-  fetchOptions?: Omit<RequestInit, "body" | "headers" | "method" | "signal">;
-  redirect?: RequestRedirect;
-  retry?: false | Partial<RetryConfig>;
-  breaker?: false | Partial<BreakerConfig>;
+  decompress?: boolean | undefined;
+  insecureHTTPParser?: boolean | undefined;
+  fetch?: typeof fetch | undefined;
+  fetchOptions?: Omit<RequestInit, "body" | "headers" | "method" | "signal"> | undefined;
+  redirect?: RequestRedirect | undefined;
+  retry?: false | Options<RetryConfig> | undefined;
+  breaker?: false | Options<BreakerConfig> | undefined;
   /** Id of this logical request (retries share it). Generated when not set. */
-  requestId?: string;
+  requestId?: string | undefined;
   /** Id that ties this request to a wider operation; often set on an instance. */
-  correlationId?: string;
+  correlationId?: string | undefined;
   /**
    * Send `correlationId` (or `requestId` when there is none) in this header, e.g. "x-correlation-id".
    * Off by default: an extra header can trigger a CORS preflight. A header the caller already set wins.
    */
-  correlationIdHeader?: string;
+  correlationIdHeader?: string | undefined;
   /** Free-form data that travels with the request: readable in interceptors, events and adapters. Never sent. */
-  metadata?: Record<string, unknown>;
+  metadata?: Record<string, unknown> | undefined;
   /**
    * Time limit (ms) for the whole logical request: every attempt, retry and backoff sleep.
    * `timeout` still limits each attempt. 0 / undefined = no limit. For `responseType: 'stream'` it ends
    * when the headers arrive.
    */
-  totalTimeout?: number;
+  totalTimeout?: number | undefined;
   /** Share one in-flight request between identical concurrent requests (GET/HEAD by default). Off by default. */
-  dedupe?: boolean | DedupeConfig;
+  dedupe?: boolean | DedupeConfig | undefined;
   /** Cache successful responses (GET/HEAD by default). Off by default. */
-  cache?: boolean | Partial<CacheConfig>;
+  cache?: boolean | Options<CacheConfig> | undefined;
 }
 
 export interface DedupeConfig {
   /** Methods that may be deduplicated. Default: ["get", "head"]. */
-  methods?: Lowercase<Method>[];
+  methods?: Lowercase<Method>[] | undefined;
   /** Custom key; return undefined to not deduplicate this request. Default: method + URL + params + headers. */
-  key?: (config: InternalConfig) => string | undefined;
+  key?: ((config: InternalConfig) => string | undefined) | undefined;
 }
 
 /** What a cache provider stores for one response. */
@@ -231,8 +241,8 @@ export interface ExiosDefaults<D = any> extends Omit<
 > {
   headers: HeadersDefaults &
     Record<string, HeaderValue | Record<string, HeaderValue>>;
-  retry: false | Partial<RetryConfig>;
-  breaker: false | Partial<BreakerConfig>;
+  retry: false | Options<RetryConfig>;
+  breaker: false | Options<BreakerConfig>;
 }
 export interface InternalConfig<D = any> extends Omit<
   ExiosRequestConfig<D>,

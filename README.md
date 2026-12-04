@@ -196,6 +196,10 @@ try {
 }
 ```
 
+`isExiosError` narrows the error type. Pass your API's error body type to type `err.response.data`: `if (isExiosError<{ message: string }>(err)) err.response?.data.message`.
+
+Every option accepts an explicit `undefined`, meaning "use the default". This also type-checks with TypeScript's `exactOptionalPropertyTypes`, so `retry: { retries: process.env.RETRIES ? Number(process.env.RETRIES) : undefined }` works.
+
 `meta.url` is `baseURL + url` without the serialized `params`. A query string you wrote into `url` yourself is kept.
 
 `error.toJSON()` (and so `JSON.stringify(error)`) is **log-safe**: the values of `Authorization`, `Proxy-Authorization`, `Cookie`, `Set-Cookie`, `X-Api-Key`, `X-Auth-Token`, `X-XSRF-Token` and `X-CSRF-Token`, `auth.password`, proxy credentials and the request body are replaced with `"[REDACTED]"`. The error object itself (`error.config`) is not modified.
@@ -265,10 +269,10 @@ const [a, b] = await Promise.all([api.get("/me"), api.get("/me")]); // one netwo
 b.meta.deduped; // true
 ```
 
-- **What counts as identical:** same method, URL, params, headers, `auth` and `responseType`. Requests with different `Authorization` headers are never shared.
+- **What counts as identical:** same method, URL, params, headers, `auth` and `responseType`, and the same request policy: `timeout`, `totalTimeout`, `validateStatus`, `transformResponse`, `responseEncoding`, `retry`, `breaker`, `adapter` and size limits. The shared request runs with one caller's settings, so callers with different settings never share it. Functions match by identity: the instance's shared defaults match; an inline arrow function written per call does not. Requests with different `Authorization` headers are never shared.
 - **Methods:** only `GET` and `HEAD` are deduplicated, unless you list others in `dedupe: { methods: [...] }`. Requests with a body, and `responseType: 'stream'`, are never shared.
 - **Cancellation:** each caller keeps its own `signal` / `CancelToken`. A caller that aborts is rejected at once, and the others still get the response. The network request is aborted only when **every** caller has aborted.
-- **Separate results:** every caller gets its own response object, with its own `requestId` and a cloned copy of `data`, and runs its own response interceptors. Errors are passed to every caller.
+- **Separate results:** every caller gets its own response object, with its own `requestId` and a cloned copy of `data`, and runs its own response interceptors. Errors are passed to every caller. When `data` can't be copied exactly (class instances, functions), callers share the same object: treat it as read-only.
 - **Custom key:** `dedupe: { key: (config) => string | undefined }`. Return `undefined` to skip deduplication for a request.
 - **Events:** lifecycle events and request interceptors see the first caller's request. `onDownloadProgress` / `onUploadProgress` fire only for that caller.
 
@@ -292,7 +296,8 @@ res.meta.cached; // true
 | `key`                 | method + URL + params + headers hash | `(config) => string \| undefined`; `undefined` skips the cache for that request |
 | `provider`            | built-in memory LRU (100 entries) | Any object with `get` / `set` / `delete` / `clear` (sync or async), plus optional `keys` |
 
-- **What is stored:** only 2xx responses. Errors, request bodies, streams and data that `structuredClone` can't copy are never cached.
+- **What is stored:** only 2xx responses. Errors, request bodies and streams are never cached. Neither is data that `structuredClone` can't copy exactly: class instances (for example from a custom `transformResponse`), functions, or Node `Buffer`s anywhere in the data. Plain objects, arrays, `Date`, `Map`, `Set`, `RegExp`, typed arrays, `ArrayBuffer` and `Blob` are fine.
+- **Transforms:** the key includes `transformResponse` and `responseEncoding`, so differently transformed data is never mixed. An inline `transformResponse` written per call gets a new key each time, so it never hits the cache: define it once and reuse it.
 - **Isolated data:** every response read from the cache gets its own copy of `data`, so changing it can't affect the cache or other callers.
 - **Credentials:** the key includes a hash of the request headers and `auth`, so requests made with different credentials never share an entry. Secrets never appear in the key text.
 - **Cache-Control:** a response with `no-store` or `no-cache` is not stored, and `max-age` shortens the `ttl`. A request sent with `Cache-Control: no-cache` skips the read and refreshes the entry; `no-store` skips both the read and the write.

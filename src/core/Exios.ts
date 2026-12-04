@@ -219,7 +219,7 @@ export class Exios {
 
     // Keys come from the request as the caller built it, before exios adds its own headers.
     const cacheKey = cacheCfg ? keyFor(config, cacheCfg) : undefined;
-    const dedupeKey = dedupeCfg ? keyFor(config, dedupeCfg) : undefined;
+    const dedupeKey = dedupeCfg ? keyFor(config, dedupeCfg, "dedupe") : undefined;
     const provider = cacheCfg ? (cacheCfg.provider ?? this.memoryCache) : undefined;
     const reqCC =
       cacheCfg && cacheCfg.respectCacheControl

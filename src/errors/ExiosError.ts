@@ -90,7 +90,8 @@ export class CircuitOpenError extends ExiosError {
   }
 }
 
-export function isExiosError(v: unknown): v is ExiosError {
+/** Type guard; pass the error body type to narrow `error.response.data`: `isExiosError<ApiError>(err)`. */
+export function isExiosError<T = any, D = any>(v: unknown): v is ExiosError<T, D> {
   return (
     v instanceof ExiosError ||
     (typeof v === "object" && v !== null && (v as any).isExiosError === true)

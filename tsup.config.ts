@@ -44,6 +44,7 @@ const TYPE_EXPORTS: Record<string, [string, string]> = {
   DedupeConfig: ['', ''],
   ExiosCache: ['', ''],
   MemoryCache: ['', ''],
+  Options: ['<T>', '<T>'],
   CanceledEvent: ['', ''],
   CircuitEvent: ['', ''],
   ErrorEvent: ['', ''],

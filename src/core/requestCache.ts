@@ -87,14 +87,63 @@ export function requestTarget(config: ExiosRequestConfig): string {
  * Default key: method, full URL with params, and a hash of every header, `auth` and `responseType`, so
  * requests made with different credentials never share an entry. Secrets never appear in the key text.
  */
-export function defaultRequestKey(config: InternalConfig): string {
+export function defaultRequestKey(
+  config: InternalConfig,
+  scope: KeyScope = "cache",
+): string {
   const skip = config.correlationIdHeader?.toLowerCase();
   const parts: string[] = [];
   for (const k of Object.keys(config.headers).sort())
     if (k !== skip && !CACHE_DIRECTIVE_HEADERS.has(k)) parts.push(`${k}:${config.headers[k]}`);
   if (config.auth) parts.push(`auth:${config.auth.username}:${config.auth.password}`);
   parts.push(`rt:${config.responseType ?? ""}`);
+  // What shapes `data`: callers with a different transform or decoding must not share it.
+  parts.push(
+    `shape:${fingerprint([config.transformResponse, config.responseEncoding, config.decompress])}`,
+  );
+  if (scope === "dedupe") {
+    // The shared request runs with ONE caller's policy; only callers with the same policy may share it.
+    parts.push(
+      `policy:${fingerprint([
+        config.timeout,
+        config.totalTimeout,
+        config.validateStatus,
+        config.retry,
+        config.breaker,
+        config.adapter,
+        config.maxContentLength,
+        config.maxRedirects,
+        config.transitional,
+      ])}`,
+    );
+  }
   return `${requestTarget(config)} #${hash(parts.join("\n"))}`;
+}
+
+export type KeyScope = "cache" | "dedupe";
+
+/** Stable ids for functions: the same function always gets the same id; ids never leak functions. */
+const fnIds = new WeakMap<object, number>();
+let nextFnId = 0;
+
+/**
+ * Deterministic text for a config value: functions become stable ids (the same function, e.g. a shared
+ * default, matches; an inline arrow function per call does not), objects are key-sorted.
+ */
+function fingerprint(v: unknown): string {
+  if (typeof v === "function") {
+    let id = fnIds.get(v);
+    if (id === undefined) fnIds.set(v, (id = ++nextFnId));
+    return `f${id}`;
+  }
+  if (v === null || typeof v !== "object") return v === undefined ? "u" : JSON.stringify(v);
+  if (Array.isArray(v)) return `[${v.map(fingerprint).join(",")}]`;
+  const o = v as Record<string, unknown>;
+  return `{${Object.keys(o)
+    .filter((k) => o[k] !== undefined)
+    .sort()
+    .map((k) => `${k}:${fingerprint(o[k])}`)
+    .join(",")}}`;
 }
 
 /** The URL part of a default key, or undefined for a custom key. */
@@ -108,12 +157,13 @@ export function keyURL(key: string): string | undefined {
 export function keyFor(
   config: InternalConfig,
   opts: { methods: readonly string[]; key?: (c: InternalConfig) => string | undefined },
+  scope: KeyScope = "cache",
 ): string | undefined {
   if (!opts.methods.includes(config.method)) return undefined;
   if (config.responseType === "stream") return undefined; // a body can be read only once
   if (opts.key) return opts.key(config);
   if (config.data !== undefined) return undefined; // bodies are not part of the default key
-  return defaultRequestKey(config);
+  return defaultRequestKey(config, scope);
 }
 
 function checkMethods(name: string, m: unknown): Lowercase<Method>[] {
@@ -167,11 +217,45 @@ export function parseCacheControl(value: unknown): Map<string, string | true> {
 export function cloneData(data: unknown): { ok: boolean; value: unknown } {
   if (data === null || typeof data !== "object") return { ok: true, value: data };
   if (typeof structuredClone !== "function") return { ok: false, value: data };
+  // structuredClone silently turns class instances into plain objects: refuse instead.
+  if (!clonesFaithfully(data, new Set())) return { ok: false, value: data };
   try {
     return { ok: true, value: structuredClone(data) };
   } catch {
     return { ok: false, value: data };
   }
+}
+
+const proto = (v: object) => Object.getPrototypeOf(v);
+const VIEW_TYPES = [
+  "Int8Array", "Uint8Array", "Uint8ClampedArray", "Int16Array", "Uint16Array", "Int32Array",
+  "Uint32Array", "Float32Array", "Float64Array", "BigInt64Array", "BigUint64Array", "DataView",
+];
+const isType = (v: unknown, name: string) => {
+  const C = (globalThis as Record<string, unknown>)[name];
+  return typeof C === "function" && v instanceof (C as new () => unknown);
+};
+
+/** True when structuredClone(v) gives back the same kinds of values (no class instances, no functions). */
+function clonesFaithfully(v: unknown, seen: Set<object>): boolean {
+  if (typeof v === "function" || typeof v === "symbol") return false;
+  if (v === null || typeof v !== "object") return true;
+  if (seen.has(v)) return true; // structuredClone keeps cycles
+  seen.add(v);
+  if (Array.isArray(v)) return proto(v) === Array.prototype && v.every((x) => clonesFaithfully(x, seen));
+  if (v instanceof Map) return proto(v) === Map.prototype && [...v].every(([k, x]) => clonesFaithfully(k, seen) && clonesFaithfully(x, seen));
+  if (v instanceof Set) return proto(v) === Set.prototype && [...v].every((x) => clonesFaithfully(x, seen));
+  const p = proto(v);
+  if (p === Object.prototype || p === null)
+    return Object.values(v as Record<string, unknown>).every((x) => clonesFaithfully(x, seen));
+  return (
+    p === Date.prototype ||
+    p === RegExp.prototype ||
+    p === ArrayBuffer.prototype ||
+    VIEW_TYPES.some((name) => p === (globalThis as Record<string, any>)[name]?.prototype) || // exact built-ins only: byte-array subclasses would come back as Uint8Array
+    isType(v, "Blob") ||
+    isType(v, "FormData")
+  );
 }
 
 /** Report a provider failure without failing the request (the cache is an optimisation). */

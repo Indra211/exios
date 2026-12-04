@@ -72,6 +72,7 @@ export type {
   HeaderValue,
   InternalConfig,
   Method,
+  Options,
   Outcome,
   ProgressEvent,
   ProxyConfig,
