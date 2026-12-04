@@ -70,8 +70,25 @@ function hash(str: string): string {
   return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36);
 }
 
-/** Headers that steer caching itself: a refresh (`no-cache`) must update the same entry. */
-const CACHE_DIRECTIVE_HEADERS = new Set(["cache-control", "pragma"]);
+/**
+ * Left out of default keys. Cache directives steer caching itself (a `no-cache` refresh must update the
+ * same entry); trace-context headers differ on every request and never change the response.
+ */
+const KEY_IGNORED_HEADERS = new Set([
+  "cache-control",
+  "pragma",
+  "traceparent",
+  "tracestate",
+  "baggage",
+  "b3",
+  "x-b3-traceid",
+  "x-b3-spanid",
+  "x-b3-parentspanid",
+  "x-b3-sampled",
+  "x-b3-flags",
+  "uber-trace-id",
+  "sentry-trace",
+]);
 
 /** `METHOD full-url-with-params`: the readable part of a default key (used by `invalidate`). */
 export function requestTarget(config: ExiosRequestConfig): string {
@@ -94,7 +111,7 @@ export function defaultRequestKey(
   const skip = config.correlationIdHeader?.toLowerCase();
   const parts: string[] = [];
   for (const k of Object.keys(config.headers).sort())
-    if (k !== skip && !CACHE_DIRECTIVE_HEADERS.has(k)) parts.push(`${k}:${config.headers[k]}`);
+    if (k !== skip && !KEY_IGNORED_HEADERS.has(k)) parts.push(`${k}:${config.headers[k]}`);
   if (config.auth) parts.push(`auth:${config.auth.username}:${config.auth.password}`);
   parts.push(`rt:${config.responseType ?? ""}`);
   // What shapes `data`: callers with a different transform or decoding must not share it.

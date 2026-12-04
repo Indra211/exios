@@ -235,6 +235,51 @@ api.off("retry");       // or remove every listener of an event
 - `retry.onRetry` and `breaker.onStateChange` keep working as before, and run before the events.
 - Events describe network requests: a cache hit or a deduplicated caller makes none, so it emits none.
 
+## Logging
+
+`createLoggerPlugin()` writes one structured entry per lifecycle event. It never logs bodies, credentials, sensitive headers (`Authorization`, `Cookie`, API-key and CSRF headers) or credential-like query values (`token`, `api_key`, `access_token`, signed-URL signatures, ...).
+
+```ts
+import exios, { createLoggerPlugin } from "@indra211/exios";
+
+const api = exios.create({ baseURL: "https://api.example.com" });
+api.use(createLoggerPlugin()); // console, level 'info'
+// [exios] ← 200 GET https://api.example.com/users (84ms)   { event: 'response', status: 200, requestId, durationMs, ... }
+
+api.use(createLoggerPlugin({ logger: winston, level: "debug", headers: true }));
+api.use(createLoggerPlugin({ log: (level, msg, fields) => pino[level](fields, msg) })); // pino takes (fields, msg)
+```
+
+| Level | Entries |
+|---|---|
+| `debug` | request sent (with redacted headers if `headers: true`), cache hit / deduplicated request, canceled |
+| `info` | response; circuit half-open / closed |
+| `warn` | retry (attempt, reason, delay); timeout; response with a 4xx/5xx status that `validateStatus` accepted; circuit opened |
+| `error` | the request finally failed (status or error code, attempts, duration) |
+
+Options: `logger` (any object with `debug` / `info` / `warn` / `error` taking `(message, fields)`; default `console`), `log(level, message, fields)` instead of `logger`, `level` (`'debug' | 'info' | 'warn' | 'error' | 'silent'`, default `'info'`), `headers`, `metadata` (add `config.metadata` to entries), `name` (to register more than one logger). `fields` always has `event`, and for requests `requestId`, `method`, `url` (without params, credentials removed) and `correlationId` when set.
+
+## OpenTelemetry
+
+`@indra211/exios/otel` traces requests with OpenTelemetry. It has no dependency of its own: you pass the `@opentelemetry/api` module your app already uses (1.x), and your SDK setup (exporters, sampling, propagators) applies.
+
+```ts
+import * as otel from "@opentelemetry/api";
+import exios from "@indra211/exios";
+import { createOtelPlugin } from "@indra211/exios/otel";
+
+const api = exios.create({ baseURL: "https://api.example.com" });
+api.use(createOtelPlugin({ api: otel })); // register it first, so it wraps the other plugins
+```
+
+- **Spans:** one `CLIENT` span per logical request, a child of the active span, named after the method (`GET`) as the HTTP semantic conventions prescribe. Attributes: `http.request.method`, `url.full` (credentials and credential-like query values redacted), `server.address`, `server.port`, `url.scheme`, `http.response.status_code`, `error.type`, `http.request.resend_count`, plus `exios.request_id`, `exios.attempts`, `exios.cached`, `exios.deduped`. Each retry is an `exios.retry` span event (attempt, delay, error or status).
+- **Status:** `ERROR` for failed requests and for 4xx/5xx responses (`error.type` is the status code, or the exios code such as `ERR_NETWORK` / `ECONNABORTED` when there was no response); the exception is recorded. A cancellation ends the span with `error.type: 'ERR_CANCELED'` and no error status.
+- **Propagation:** the registered propagator (W3C `traceparent` by default) injects headers into requests: every request on servers; **same-origin only in browsers**, because a new header on a cross-origin request triggers a CORS preflight the server must allow. Set `propagate: true | false | RegExp | (url) => boolean` to choose. A header you set yourself wins.
+- **Metrics:** the `http.client.request.duration` histogram (seconds) with method, server, scheme, status and `error.type` attributes, when your API has a meter provider (`metrics: false` turns it off).
+- Options: `spanName(config)` (e.g. a route template from `config.metadata`), `attributes(config)` for extra span attributes, `name` / `version` of the tracer and meter, `pluginName`.
+- Tracing never breaks a request: a failing tracer or exporter is reported with `console.error` and the request goes on.
+- Use it instead of, not together with, Node's HTTP auto-instrumentation for the same requests, or you get two client spans per request.
+
 ## Request management
 
 All of these are **off by default**. Turning them on never changes retry or breaker behaviour.
@@ -300,7 +345,7 @@ res.meta.cached; // true
 - **What is stored:** only 2xx responses. Errors, request bodies and streams are never cached. Neither is data that `structuredClone` can't copy exactly: class instances (for example from a custom `transformResponse`), functions, or Node `Buffer`s anywhere in the data. Plain objects, arrays, `Date`, `Map`, `Set`, `RegExp`, typed arrays, `ArrayBuffer` and `Blob` are fine.
 - **Transforms:** the key includes `transformResponse` and `responseEncoding`, so differently transformed data is never mixed. An inline `transformResponse` written per call gets a new key each time, so it never hits the cache: define it once and reuse it.
 - **Isolated data:** every response read from the cache gets its own copy of `data`, so changing it can't affect the cache or other callers.
-- **Credentials:** the key includes a hash of the request headers and `auth`, so requests made with different credentials never share an entry. Secrets never appear in the key text.
+- **Credentials:** the key includes a hash of the request headers and `auth`, so requests made with different credentials never share an entry. Secrets never appear in the key text. Headers that never change a response are left out of the hash: the correlation-ID header, `Cache-Control` / `Pragma`, and trace-context headers (`traceparent`, `tracestate`, `baggage`, B3, `uber-trace-id`, `sentry-trace`), so tracing does not defeat the cache or deduplication.
 - **Cache-Control:** a response with `no-store` or `no-cache` is not stored, and `max-age` shortens the `ttl`. A request sent with `Cache-Control: no-cache` skips the read and refreshes the entry; `no-store` skips both the read and the write.
 - **Per request:** `cache: false` bypasses the cache; `cache: { ttl: 5000 }` overrides the ttl.
 - **Failures:** a cache provider that throws never fails the request. The error is reported with `console.error`, and the request goes to the network.
@@ -376,6 +421,7 @@ ejectAuth();          // or call the function use() returned
 | `beforeRequest(config)` | after the request interceptors | a new config, or nothing (edit it in place) |
 | `afterResponse(response, config)` | after a successful request | a new response, or nothing |
 | `onError(error, config)` | after a failed request (not for cancellations) | a response to recover, or nothing to keep failing |
+| `onCancel(error, config)` | the request was canceled | nothing (a notification; the cancellation propagates) |
 
 - **Order:** request interceptors → `beforeRequest` of each plugin in registration order → cache / dedupe / network (retry, breaker) → `afterResponse` / `onError` in reverse order → response interceptors. Plugins nest like layers, so the first plugin registered sees the final result last. An error thrown by a plugin hook goes to the `onError` of the plugins registered before it.
 - Hooks run once per logical request (not per retry attempt). Cache hits and deduplicated requests go through `afterResponse` too.

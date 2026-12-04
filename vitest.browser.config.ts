@@ -37,6 +37,7 @@ export default defineConfig({
     alias: [
       { find: /^@indra211\/exios$/, replacement: new URL('./src/index.ts', import.meta.url).pathname },
       { find: /^@indra211\/exios\/testing$/, replacement: new URL('./src/testing/index.ts', import.meta.url).pathname },
+      { find: /^@indra211\/exios\/otel$/, replacement: new URL('./src/otel/index.ts', import.meta.url).pathname },
     ],
   },
   test: {

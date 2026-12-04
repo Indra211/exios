@@ -59,6 +59,10 @@ const TYPE_EXPORTS: Record<string, [string, string]> = {
   RetryEvent: ['', ''],
   TimeoutEvent: ['', ''],
   ExiosPlugin: ['', ''],
+  ExiosLogger: ['', ''],
+  LogFields: ['', ''],
+  LoggerPluginOptions: ['', ''],
+  LogLevel: ['', ''],
 };
 
 const dcts = `import type * as Pkg from './index.js' with { 'resolution-mode': 'import' };
@@ -90,13 +94,15 @@ export default defineConfig([
     footer: cjsFooter,
     onSuccess: () => writeFile('dist/index.d.cts', dcts),
   },
-  // @indra211/exios/testing: imports the package itself (external), so it shares the app's copy.
+  // @indra211/exios/testing and /otel: import the package itself (external), so they share the app's copy.
   {
     ...browser,
-    entry: { testing: 'src/testing/index.ts' },
+    entry: { testing: 'src/testing/index.ts', otel: 'src/otel/index.ts' },
     format: ['esm', 'cjs'],
     external: ['@indra211/exios'],
-    dts: { entry: { testing: 'src/testing/index.ts' } }, // writes testing.d.ts and testing.d.cts
+    splitting: false, // one self-contained file per entry (their shared code is tiny)
+    // writes testing / otel .d.ts and .d.cts
+    dts: { entry: { testing: 'src/testing/index.ts', otel: 'src/otel/index.ts' } },
   },
   { ...node, entry: { 'index.node': 'src/node.ts' }, format: ['esm'], dts: false },
   { ...node, entry: { 'index.node': 'src/cjs.node.ts' }, format: ['cjs'], dts: false, footer: cjsFooter },

@@ -1,4 +1,4 @@
-import { ExiosError, isCancel } from "../errors/ExiosError";
+import { type CanceledError, ExiosError, isCancel } from "../errors/ExiosError";
 import type { ExiosResponse, InternalConfig } from "../types";
 import type { ExiosInstance } from "./Exios";
 
@@ -25,6 +25,8 @@ export interface ExiosPlugin {
    * return nothing (or throw) to let it propagate to the plugins registered before this one.
    */
   onError?(error: unknown, config: InternalConfig): MaybePromise<ExiosResponse | void>;
+  /** The request was canceled (signal, CancelToken). Notification only: the cancellation propagates. */
+  onCancel?(error: CanceledError, config: InternalConfig): void;
 }
 
 interface Registered {
@@ -32,7 +34,7 @@ interface Registered {
   teardown?: () => void;
 }
 
-const HOOKS = ["setup", "beforeRequest", "afterResponse", "onError"] as const;
+const HOOKS = ["setup", "beforeRequest", "afterResponse", "onError", "onCancel"] as const;
 
 function invalid(message: string): never {
   throw new ExiosError(`ERR_BAD_OPTION_VALUE: ${message}`, ExiosError.ERR_BAD_OPTION_VALUE);
@@ -86,7 +88,17 @@ export class PluginRegistry {
       try {
         response = await layer(i + 1, c);
       } catch (err) {
-        if (!p.onError || isCancel(err)) throw err;
+        if (isCancel(err)) {
+          if (p.onCancel) {
+            try {
+              p.onCancel(err, c);
+            } catch (hookErr) {
+              report(p.name, hookErr); // a notification hook must not replace the cancellation
+            }
+          }
+          throw err;
+        }
+        if (!p.onError) throw err;
         const recovered = await p.onError(err, c);
         if (recovered == null) throw err;
         return recovered;
@@ -95,4 +107,8 @@ export class PluginRegistry {
     };
     return layer(0, config);
   }
+}
+
+function report(name: string, err: unknown): void {
+  if (typeof console !== "undefined") console.error(`[exios] plugin "${name}" onCancel failed:`, err);
 }

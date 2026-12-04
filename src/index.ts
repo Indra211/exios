@@ -4,6 +4,7 @@ import { CancelToken } from "./cancel/CancelToken";
 import { createDefaults } from "./core/defaults";
 import { createInstance, type ExiosStatic } from "./core/Exios";
 import { INTERNALS, internals } from "./core/internals";
+import { createLoggerPlugin } from "./core/logger";
 import { mergeConfig } from "./core/mergeConfig";
 import { MemoryCache } from "./core/requestCache";
 import { toFormData } from "./core/toFormData";
@@ -28,6 +29,7 @@ const statics = {
   mergeConfig,
   toFormData,
   MemoryCache,
+  createLoggerPlugin,
 };
 
 export type ExiosDefault = ExiosStatic & typeof statics;
@@ -41,6 +43,7 @@ Object.defineProperty(exios, INTERNALS, { value: internals });
 
 export const create = exios.create;
 export {
+  createLoggerPlugin,
   CancelToken,
   CanceledError,
   CircuitOpenError,
@@ -53,6 +56,7 @@ export {
 };
 export type { ExiosCache, ExiosInstance, ExiosStatic } from "./core/Exios";
 export type { ExiosPlugin } from "./core/plugins";
+export type { ExiosLogger, LogFields, LoggerPluginOptions, LogLevel } from "./core/logger";
 export type {
   InterceptorHandler,
   InterceptorManager,

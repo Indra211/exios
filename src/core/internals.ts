@@ -1,11 +1,22 @@
 import { abortError, finishResponse, prepareRequest } from "../adapters/shared";
-import { buildFullPath } from "./buildURL";
+import { buildFullPath, buildURL } from "./buildURL";
+import { redactURL } from "./redact";
+import { createRequestId } from "./requestId";
 
 /**
- * Helpers that `@indra211/exios/testing` needs from the very build the application uses (the testing
- * entry imports the package itself, so both share one copy). Not public API: may change in any release.
+ * Helpers that the `@indra211/exios/testing` and `/otel` entries need from the very build the
+ * application uses (those entries import the package itself, so all share one copy). Not public API:
+ * may change in any release.
  */
 export const INTERNALS = Symbol.for("@indra211/exios/internals");
 
-export const internals = { abortError, buildFullPath, finishResponse, prepareRequest };
+export const internals = {
+  abortError,
+  buildFullPath,
+  buildURL,
+  createRequestId,
+  finishResponse,
+  prepareRequest,
+  redactURL,
+};
 export type Internals = typeof internals;

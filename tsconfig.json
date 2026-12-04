@@ -19,6 +19,9 @@
       ],
       "@indra211/exios/testing": [
         "./src/testing/index.ts"
+      ],
+      "@indra211/exios/otel": [
+        "./src/otel/index.ts"
       ]
     }
   },

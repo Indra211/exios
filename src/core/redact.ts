@@ -34,3 +34,56 @@ export function redactConfig<C extends object>(config: C | undefined): C | undef
   if (c.data !== undefined) c.data = REDACTED;
   return c as C;
 }
+
+/** Query parameters whose values are credentials (lower-case), redacted by `redactURL`. */
+export const SENSITIVE_QUERY_PARAMS: ReadonlySet<string> = new Set([
+  "access_token",
+  "api_key",
+  "apikey",
+  "auth",
+  "client_secret",
+  "id_token",
+  "key",
+  "password",
+  "refresh_token",
+  "secret",
+  "sig",
+  "signature",
+  "token",
+  "awsaccesskeyid",
+  "x-amz-credential",
+  "x-amz-security-token",
+  "x-amz-signature",
+  "x-goog-credential",
+  "x-goog-signature",
+]);
+
+/**
+ * Log-safe URL: `user:password@` is removed and credential-like query values are redacted. Relative
+ * URLs stay relative. Anything that does not parse is returned without its query string.
+ */
+export function redactURL(url: string): string {
+  const absolute = /^[a-z][a-z\d+\-.]*:\/\//i.test(url);
+  let u: URL;
+  try {
+    u = absolute ? new URL(url) : new URL(url, "http://exios.invalid");
+  } catch {
+    const q = url.indexOf("?");
+    return q === -1 ? url : url.slice(0, q);
+  }
+  u.username = "";
+  u.password = "";
+  let changed = false;
+  const params = new URLSearchParams(u.search);
+  for (const k of new Set(params.keys()))
+    if (SENSITIVE_QUERY_PARAMS.has(k.toLowerCase())) {
+      params.set(k, REDACTED);
+      changed = true;
+    }
+  if (changed) u.search = params.toString().replaceAll("%5BREDACTED%5D", REDACTED);
+  if (absolute) return u.href;
+  // Relative: keep exactly the path the caller wrote (only the query may have changed).
+  const q = url.indexOf("?");
+  const path = q === -1 ? url : url.slice(0, q);
+  return changed ? path + u.search : url;
+}

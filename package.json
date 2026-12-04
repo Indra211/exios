@@ -15,6 +15,9 @@
     "*": {
       "testing": [
         "./dist/testing.d.ts"
+      ],
+      "otel": [
+        "./dist/otel.d.ts"
       ]
     }
   },
@@ -89,6 +92,16 @@
         "default": "./dist/testing.cjs"
       }
     },
+    "./otel": {
+      "import": {
+        "types": "./dist/otel.d.ts",
+        "default": "./dist/otel.js"
+      },
+      "require": {
+        "types": "./dist/otel.d.cts",
+        "default": "./dist/otel.cjs"
+      }
+    },
     "./package.json": "./package.json"
   },
   "files": [
@@ -115,6 +128,11 @@
   },
   "devDependencies": {
     "@arethetypeswrong/cli": "^0.18.5",
+    "@opentelemetry/api": "~1.9.0",
+    "@opentelemetry/context-async-hooks": "^2.12.1",
+    "@opentelemetry/core": "^2.12.1",
+    "@opentelemetry/sdk-metrics": "^2.12.1",
+    "@opentelemetry/sdk-trace-base": "^2.12.1",
     "@types/node": "^26.6.6",
     "@vitest/browser-playwright": "^5.1.0",
     "@vitest/browser-webdriverio": "^5.0.0",
