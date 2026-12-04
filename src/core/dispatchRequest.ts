@@ -148,6 +148,9 @@ export async function dispatchRequest(
 
     if (outcome.error) throw outcome.error;
     const response = outcome.response!;
+    // Custom adapters written for axios do not know about `meta` (or always set `config`).
+    response.meta ??= { attempts };
+    response.config ??= config;
     response.meta.attempts = attempts;
     if (responseTimeMs !== undefined) response.meta.responseTimeMs = responseTimeMs;
     const { status } = response;

@@ -33,6 +33,12 @@ const shared = {
 
 // Vitest needs one provider per project: Playwright browsers in one, WebDriver (Safari) in another.
 export default defineConfig({
+  resolve: {
+    alias: [
+      { find: /^@indra211\/exios$/, replacement: new URL('./src/index.ts', import.meta.url).pathname },
+      { find: /^@indra211\/exios\/testing$/, replacement: new URL('./src/testing/index.ts', import.meta.url).pathname },
+    ],
+  },
   test: {
     projects: [
       ...(playwrightInstances.length

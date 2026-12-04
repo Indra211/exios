@@ -38,6 +38,7 @@ import {
   resolveConfig,
 } from "./mergeConfig";
 import { InflightRequests } from "./dedupe";
+import { type ExiosPlugin, PluginRegistry } from "./plugins";
 import {
   cloneData,
   keyFor,
@@ -77,6 +78,9 @@ export class Exios {
   private readonly events = new EventHub();
   private readonly memoryCache = new MemoryCache();
   private readonly inflight = new InflightRequests();
+  private readonly plugins = new PluginRegistry();
+  /** The callable instance wrapping this context (given to plugin `setup`). */
+  instance?: ExiosStatic;
   /** The instance cache: `defaults.cache.provider`, or the built-in in-memory cache. */
   cache: ExiosCache;
 
@@ -169,7 +173,12 @@ export class Exios {
       requestChain.unshift(h);
     });
     // Interceptors may have edited headers/method/retry/breaker: re-normalise and re-validate first.
-    const dispatch = (c: InternalConfig) => this.dispatch(finalizeConfig(c));
+    const dispatch = (c: InternalConfig) => {
+      const finalized = finalizeConfig(c);
+      if (this.plugins.size === 0) return this.dispatch(finalized);
+      // Plugins may edit the config too: re-normalise once more after their beforeRequest hooks.
+      return this.plugins.run(finalized, (pc) => this.dispatch(finalizeConfig(pc)));
+    };
 
     let promise: Promise<any>;
     if (synchronous) {
@@ -187,6 +196,16 @@ export class Exios {
       promise = promise.then(h.fulfilled ?? undefined, h.rejected ?? undefined);
     });
     return promise;
+  }
+
+  /** Register a plugin; returns a function that ejects it. Plugins are not inherited by `create()`. */
+  use(plugin: ExiosPlugin): () => void {
+    return this.plugins.add(plugin, this.instance!);
+  }
+
+  /** Remove a plugin by name or by object (its `setup` teardown runs). True if it was registered. */
+  eject(nameOrPlugin: string | ExiosPlugin): boolean {
+    return this.plugins.remove(nameOrPlugin);
   }
 
   /** Subscribe to a lifecycle event; returns a function that unsubscribes. */
@@ -585,6 +604,8 @@ export class Exios {
 
 const METHODS = [
   "request",
+  "use",
+  "eject",
   "on",
   "once",
   "off",
@@ -696,6 +717,7 @@ export function createInstance(defaults: ExiosDefaults): ExiosStatic {
     set: (v: ExiosDefaults) => (context.defaults = v),
     enumerable: true,
   });
+  context.instance = instance;
   instance.interceptors = context.interceptors;
   instance.breaker = context.breaker;
   instance.cache = context.cache;

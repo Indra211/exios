@@ -328,6 +328,103 @@ const api = exios.create({ cache: { provider: new MemoryCache({ maxEntries: 500 
 
 `invalidate()` needs a provider with `keys()`; without one it rejects with `ERR_NOT_SUPPORT`.
 
+## Plugins
+
+A plugin bundles behaviour you want on an instance (auth, logging, response unwrapping, fallbacks) behind one name. Every hook is optional.
+
+```ts
+import exios, { type ExiosPlugin } from "@indra211/exios";
+
+const auth: ExiosPlugin = {
+  name: "auth",
+  async beforeRequest(config) {
+    config.headers.authorization = `Bearer ${await getToken()}`;
+  },
+};
+
+const unwrap: ExiosPlugin = {
+  name: "unwrap",
+  afterResponse: (response) => ({ ...response, data: response.data.data }), // { data: ... } envelopes
+};
+
+const offline: ExiosPlugin = {
+  name: "offline-fallback",
+  onError: (error, config) =>
+    config.method === "get" && exios.isExiosError(error) && error.code === "ERR_NETWORK"
+      ? { data: readFromDisk(config.url), status: 200, statusText: "OK", headers: {}, config, request: null, meta: { attempts: 0 } }
+      : undefined, // undefined: keep failing
+};
+
+const metrics: ExiosPlugin = {
+  name: "metrics",
+  setup: (instance) => instance.on("response", (e) => histogram.record(e.durationMs)), // returns the teardown
+};
+
+const api = exios.create({ baseURL: "https://api.example.com" });
+const ejectAuth = api.use(auth);
+api.use(unwrap);
+api.use(offline);
+api.use(metrics);
+
+api.eject("metrics"); // by name (or by object); runs the teardown setup returned
+ejectAuth();          // or call the function use() returned
+```
+
+| Hook | When | Return |
+|---|---|---|
+| `setup(instance)` | once, in `use()` | optionally a teardown function, called by `eject()` |
+| `beforeRequest(config)` | after the request interceptors | a new config, or nothing (edit it in place) |
+| `afterResponse(response, config)` | after a successful request | a new response, or nothing |
+| `onError(error, config)` | after a failed request (not for cancellations) | a response to recover, or nothing to keep failing |
+
+- **Order:** request interceptors → `beforeRequest` of each plugin in registration order → cache / dedupe / network (retry, breaker) → `afterResponse` / `onError` in reverse order → response interceptors. Plugins nest like layers, so the first plugin registered sees the final result last. An error thrown by a plugin hook goes to the `onError` of the plugins registered before it.
+- Hooks run once per logical request (not per retry attempt). Cache hits and deduplicated requests go through `afterResponse` too.
+- Hooks may be async. Names must be unique per instance; `use()` with a duplicate name, a missing name or a non-function hook throws `ERR_BAD_OPTION_VALUE`.
+- Plugins belong to one instance and are **not** inherited by `create()` (like interceptors and event listeners). A request keeps the plugins it started with, even if one is ejected meanwhile.
+
+## Testing with the mock adapter
+
+`@indra211/exios/testing` replaces the network for unit tests. Only the transport is fake: transforms, `validateStatus`, retry, the circuit breaker, cache, dedupe, interceptors, plugins and events all run for real, so tests see what production code sees.
+
+```ts
+import exios from "@indra211/exios";
+import { createMockAdapter } from "@indra211/exios/testing";
+
+const api = exios.create({ baseURL: "https://api.example.com" });
+const mock = createMockAdapter(api); // becomes api's adapter; mock.restore() undoes it
+
+mock.onGet("/users/1").reply(200, { id: 1, name: "Ada" });
+mock.onGet("/users", { params: { page: 2 } }).reply(200, []);
+mock.onPost("/users", { data: { name: "Bob" } }).replyOnce(201, { id: 2 });
+mock.onGet(/\/orders\/\d+/).reply(async (config) => [200, { url: config.url }, { "x-request": "1" }]);
+mock.onGet("/flaky").networkErrorOnce().onGet("/flaky").reply(200, "ok"); // retry sees a real ERR_NETWORK
+mock.onGet("/slow").delay(5000).reply(200);  // with timeout: 1000 → ECONNABORTED after 1 s
+mock.onGet("/down").timeout();               // fails at once with the timeout error
+mock.onAny("/health").reply(204);
+
+await api.get("/users/1");
+expect(mock.history.get[0].url).toBe("https://api.example.com/users/1");
+expect(mock.history.post[0].data).toEqual({ name: "Bob" }); // also .headers, .body (as sent), .config
+
+mock.reset(); // handlers and history (or resetHandlers() / resetHistory())
+```
+
+- **Matching:** handlers are tried in the order they were added; the first match answers. A string URL matches the request's `url`, the full URL (with `baseURL`) or, when the string has no `?`, either one without its query. A `RegExp` or a function is tested against the same. Options: `params` (deep-equal; `1` matches `"1"`), `headers` (each listed one, case-insensitive name), `data` (deep-equal to the body, or a predicate), `match(config)`.
+- **Replies:** `reply(status, data?, headers?)` or `reply(config => [status, data, headers])` (may be async). Plain objects and arrays are sent as JSON text, so each request gets its own copy and `transformResponse` parses it as it would a server's. `responseType: 'arraybuffer' | 'blob'` gets bytes. Every method has a `…Once` variant.
+- **Errors look real:** `networkError()` rejects with `ERR_NETWORK`, `timeout()` with `ECONNABORTED` (`ETIMEDOUT` with `transitional.clarifyTimeoutError`) and the axios message; an abort rejects with `CanceledError`. They are the application's own `ExiosError` classes, so `instanceof` and retry/breaker rules work.
+- **No match:** rejects with `ERR_MOCK_NO_MATCH` and a message naming the method and URL. `createMockAdapter(api, { onNoMatch: '404' })` answers 404 instead. `{ delay: ms }` delays every reply.
+- Without an instance, `createMockAdapter()` returns a mock whose `mock.adapter` you pass yourself: `exios.create({ adapter: mock.adapter })`.
+- Works in Node and browsers, ESM and CommonJS (`require('@indra211/exios/testing')`). It is a separate entry point, so it never ends up in your production bundle.
+
+## Writing a custom adapter
+
+An adapter is a function `(config: InternalConfig) => Promise<ExiosResponse>` (or a plain response), passed as `adapter` (alone or in a list with named adapters). The built-in adapters follow this contract; custom ones should too, so retry, the breaker and error handling treat them the same:
+
+- **Request:** build the URL from `baseURL`, `url`, `params` and `paramsSerializer`; send `config.headers` (already flattened, lower-case names). `config.data` is the value the caller passed: run `config.transformRequest` on it if you want the default JSON / form encoding.
+- **Response:** resolve with `{ data, status, statusText, headers, config, request }` for **every** HTTP status, including 4xx/5xx: `validateStatus` is applied after the adapter (and decides retries). Run `transformResponse` yourself if you want its parsing; `meta` and a missing `config` are filled in for you.
+- **Errors:** reject with an `ExiosError` using the shared codes: `ERR_NETWORK` ("Network Error") when no response arrived, `ECONNABORTED` / `ETIMEDOUT` ("timeout of Nms exceeded") when `timeout` expired, `CanceledError` when `config.signal` aborted, `ERR_BAD_RESPONSE` when `maxContentLength` was exceeded. Retry retries `ERR_NETWORK`, `ECONNABORTED` and `ETIMEDOUT` (and the configured statuses); any other error is not retried.
+- **Cancellation:** honour `config.signal` (CancelToken is already turned into it).
+
 ## Behavior rules
 
 These are deliberate and tested.

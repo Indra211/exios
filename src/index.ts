@@ -3,6 +3,7 @@ import { registerXhrAdapter } from "./adapters/xhr/register";
 import { CancelToken } from "./cancel/CancelToken";
 import { createDefaults } from "./core/defaults";
 import { createInstance, type ExiosStatic } from "./core/Exios";
+import { INTERNALS, internals } from "./core/internals";
 import { mergeConfig } from "./core/mergeConfig";
 import { MemoryCache } from "./core/requestCache";
 import { toFormData } from "./core/toFormData";
@@ -35,6 +36,8 @@ const exios = Object.assign(
   createInstance(createDefaults()),
   statics,
 ) as ExiosDefault;
+// For @indra211/exios/testing only (non-enumerable, not part of the public API).
+Object.defineProperty(exios, INTERNALS, { value: internals });
 
 export const create = exios.create;
 export {
@@ -49,6 +52,7 @@ export {
   toFormData,
 };
 export type { ExiosCache, ExiosInstance, ExiosStatic } from "./core/Exios";
+export type { ExiosPlugin } from "./core/plugins";
 export type {
   InterceptorHandler,
   InterceptorManager,

@@ -12,7 +12,15 @@
     "noEmit": true,
     "skipLibCheck": true,
     "isolatedModules": true,
-    "types": []
+    "types": [],
+    "paths": {
+      "@indra211/exios": [
+        "./src/index.ts"
+      ],
+      "@indra211/exios/testing": [
+        "./src/testing/index.ts"
+      ]
+    }
   },
   "include": [
     "src"

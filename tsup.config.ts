@@ -58,6 +58,7 @@ const TYPE_EXPORTS: Record<string, [string, string]> = {
   ResponseMeta: ['', ''],
   RetryEvent: ['', ''],
   TimeoutEvent: ['', ''],
+  ExiosPlugin: ['', ''],
 };
 
 const dcts = `import type * as Pkg from './index.js' with { 'resolution-mode': 'import' };
@@ -88,6 +89,14 @@ export default defineConfig([
     dts: false,
     footer: cjsFooter,
     onSuccess: () => writeFile('dist/index.d.cts', dcts),
+  },
+  // @indra211/exios/testing: imports the package itself (external), so it shares the app's copy.
+  {
+    ...browser,
+    entry: { testing: 'src/testing/index.ts' },
+    format: ['esm', 'cjs'],
+    external: ['@indra211/exios'],
+    dts: { entry: { testing: 'src/testing/index.ts' } }, // writes testing.d.ts and testing.d.cts
   },
   { ...node, entry: { 'index.node': 'src/node.ts' }, format: ['esm'], dts: false },
   { ...node, entry: { 'index.node': 'src/cjs.node.ts' }, format: ['cjs'], dts: false, footer: cjsFooter },
