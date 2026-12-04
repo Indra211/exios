@@ -166,6 +166,60 @@ export interface ExiosRequestConfig<D = any> {
    * Off by default: an extra header can trigger a CORS preflight. A header the caller already set wins.
    */
   correlationIdHeader?: string;
+  /** Free-form data that travels with the request: readable in interceptors, events and adapters. Never sent. */
+  metadata?: Record<string, unknown>;
+  /**
+   * Time limit (ms) for the whole logical request: every attempt, retry and backoff sleep.
+   * `timeout` still limits each attempt. 0 / undefined = no limit. For `responseType: 'stream'` it ends
+   * when the headers arrive.
+   */
+  totalTimeout?: number;
+  /** Share one in-flight request between identical concurrent requests (GET/HEAD by default). Off by default. */
+  dedupe?: boolean | DedupeConfig;
+  /** Cache successful responses (GET/HEAD by default). Off by default. */
+  cache?: boolean | Partial<CacheConfig>;
+}
+
+export interface DedupeConfig {
+  /** Methods that may be deduplicated. Default: ["get", "head"]. */
+  methods?: Lowercase<Method>[];
+  /** Custom key; return undefined to not deduplicate this request. Default: method + URL + params + headers. */
+  key?: (config: InternalConfig) => string | undefined;
+}
+
+/** What a cache provider stores for one response. */
+export interface CacheEntry {
+  status: number;
+  statusText: string;
+  headers: Record<string, string | string[]>;
+  data: unknown;
+  /** `Date.now()` when stored. */
+  storedAt: number;
+  /** `Date.now()` after which the entry is stale and is not used. */
+  expiresAt: number;
+}
+
+/** Storage for cached responses. Methods may be sync or async. */
+export interface CacheProvider {
+  get(key: string): CacheEntry | undefined | Promise<CacheEntry | undefined>;
+  set(key: string, entry: CacheEntry): void | Promise<void>;
+  delete(key: string): void | Promise<void>;
+  clear(): void | Promise<void>;
+  /** Needed only for `instance.cache.invalidate()`. */
+  keys?(): Iterable<string> | Promise<Iterable<string>>;
+}
+
+export interface CacheConfig {
+  /** Time to live in ms. Default 60000. */
+  ttl: number;
+  /** Methods whose responses may be cached. Default: ["get", "head"]. */
+  methods: Lowercase<Method>[];
+  /** Custom key; return undefined to not cache this request. Default: method + URL + params + headers. */
+  key?: (config: InternalConfig) => string | undefined;
+  /** Where entries live. Default: the instance's in-memory LRU cache (100 entries). */
+  provider?: CacheProvider;
+  /** Honour Cache-Control (`no-store`, `no-cache`, `max-age`) on the request and the response. Default true. */
+  respectCacheControl: boolean;
 }
 /**
  * Type of `instance.defaults`: like a request config, but every header bucket, `retry` and `breaker`
@@ -212,6 +266,10 @@ export interface ResponseMeta {
   durationMs?: number;
   /** The final attempt only (ms). */
   responseTimeMs?: number;
+  /** Served from the cache (no network request was made). */
+  cached?: boolean;
+  /** Shared with an identical request already in flight. */
+  deduped?: boolean;
 }
 
 /** Diagnostics attached to an ExiosError. Fields other than `attempts` are set by exios ≥ 3. */

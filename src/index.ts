@@ -4,6 +4,7 @@ import { CancelToken } from "./cancel/CancelToken";
 import { createDefaults } from "./core/defaults";
 import { createInstance, type ExiosStatic } from "./core/Exios";
 import { mergeConfig } from "./core/mergeConfig";
+import { MemoryCache } from "./core/requestCache";
 import { toFormData } from "./core/toFormData";
 import {
   CanceledError,
@@ -25,6 +26,7 @@ const statics = {
   isCancel,
   mergeConfig,
   toFormData,
+  MemoryCache,
 };
 
 export type ExiosDefault = ExiosStatic & typeof statics;
@@ -42,10 +44,11 @@ export {
   ExiosError,
   isCancel,
   isExiosError,
+  MemoryCache,
   mergeConfig,
   toFormData,
 };
-export type { ExiosInstance, ExiosStatic } from "./core/Exios";
+export type { ExiosCache, ExiosInstance, ExiosStatic } from "./core/Exios";
 export type {
   InterceptorHandler,
   InterceptorManager,
@@ -57,6 +60,10 @@ export type {
   AdapterName,
   BreakerConfig,
   BreakerState,
+  CacheConfig,
+  CacheEntry,
+  CacheProvider,
+  DedupeConfig,
   ExiosDefaults,
   ExiosRequestConfig,
   ErrorMeta,

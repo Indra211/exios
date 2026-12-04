@@ -211,11 +211,11 @@ off();                  // unsubscribe one listener
 api.off("retry");       // or remove every listener of an event
 ```
 
-| Event             | When                                                                         | Payload (besides `requestId`, `correlationId`, `method`, `url`, `config`, `timestamp`) |
+| Event             | When                                                                         | Payload (besides `requestId`, `correlationId`, `method`, `url`, `config`, `metadata`, `timestamp`) |
 | ----------------- | ---------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
 | `request`         | Once per logical request, after request interceptors, before the breaker     | none                                                                                   |
 | `retry`           | Before each backoff sleep                                                    | `attempt` (the one that failed), `delayMs`, `error?`, `status?`                        |
-| `timeout`         | Every time an attempt times out (it may then be retried)                     | `attempt`, `timeoutMs`, `error`                                                        |
+| `timeout`         | An attempt hit `timeout` (it may be retried), or `totalTimeout` ended the request | `kind` (`'attempt'` / `'total'`), `attempt`, `timeoutMs`, `error`                     |
 | `response`        | Final success, before response interceptors                                  | `response`, `status`, `attempts`, `durationMs`, `responseTimeMs`                       |
 | `error`           | Final failure, cancellations excluded                                        | `error`, `code?`, `status?`, `attempts`, `durationMs`                                  |
 | `canceled`        | The request was canceled (`signal` or `CancelToken`)                         | `error`, `attempts`, `durationMs`                                                      |
@@ -228,6 +228,99 @@ api.off("retry");       // or remove every listener of an event
 - Listeners belong to one instance. `create()` does not copy them, just as it does not copy interceptors.
 - A request rejected by a request interceptor never dispatches, so it emits no events.
 - `retry.onRetry` and `breaker.onStateChange` keep working as before, and run before the events.
+- Events describe network requests: a cache hit or a deduplicated caller makes none, so it emits none.
+
+## Request management
+
+All of these are **off by default**. Turning them on never changes retry or breaker behaviour.
+
+### Total timeout
+
+`timeout` limits each attempt. `totalTimeout` limits the whole request: every attempt, retry and backoff sleep.
+
+```js
+api.get("/report", { timeout: 2000, totalTimeout: 10000 });
+// at most 10 s in total, however many retries are left
+```
+
+When it fires, the request rejects with `code: 'ECONNABORTED'` (`'ETIMEDOUT'` with `transitional.clarifyTimeoutError`) and the message `total timeout of 10000ms exceeded`. The `timeout` event fires with `kind: 'total'`. Like a cancellation, it does **not** count as a circuit breaker failure. Your own `signal` / `CancelToken` still produce a `CanceledError`. For `responseType: 'stream'` the limit ends when the headers arrive.
+
+### Request metadata
+
+`metadata` is free-form data that travels with a request. It is readable in interceptors, adapters and every event (`event.metadata`), and it is never sent to the server. Instance and request metadata are merged.
+
+```js
+const api = exios.create({ metadata: { feature: "checkout" } });
+api.on("error", (e) => report(e.metadata?.feature, e.code));
+api.get("/cart", { metadata: { step: "load" } }); // metadata: { feature: "checkout", step: "load" }
+```
+
+### Request deduplication
+
+With `dedupe: true`, identical requests made while one is already in flight share a single network request.
+
+```js
+const api = exios.create({ baseURL: "https://api.example.com", dedupe: true });
+const [a, b] = await Promise.all([api.get("/me"), api.get("/me")]); // one network request
+b.meta.deduped; // true
+```
+
+- **What counts as identical:** same method, URL, params, headers, `auth` and `responseType`. Requests with different `Authorization` headers are never shared.
+- **Methods:** only `GET` and `HEAD` are deduplicated, unless you list others in `dedupe: { methods: [...] }`. Requests with a body, and `responseType: 'stream'`, are never shared.
+- **Cancellation:** each caller keeps its own `signal` / `CancelToken`. A caller that aborts is rejected at once, and the others still get the response. The network request is aborted only when **every** caller has aborted.
+- **Separate results:** every caller gets its own response object, with its own `requestId` and a cloned copy of `data`, and runs its own response interceptors. Errors are passed to every caller.
+- **Custom key:** `dedupe: { key: (config) => string | undefined }`. Return `undefined` to skip deduplication for a request.
+- **Events:** lifecycle events and request interceptors see the first caller's request. `onDownloadProgress` / `onUploadProgress` fire only for that caller.
+
+### Response caching
+
+```js
+const api = exios.create({
+  baseURL: "https://api.example.com",
+  cache: { ttl: 30_000 }, // or cache: true (ttl 60 s)
+});
+await api.get("/products"); // network
+const res = await api.get("/products"); // from memory
+res.meta.cached; // true
+```
+
+| Option                | Default                      | Meaning                                                                                   |
+| --------------------- | ---------------------------- | ----------------------------------------------------------------------------------------- |
+| `ttl`                 | `60000`                      | Time to live in ms                                                                        |
+| `methods`             | `['get', 'head']`            | Methods whose responses may be cached                                                     |
+| `respectCacheControl` | `true`                       | Honour `no-store`, `no-cache` and `max-age` on requests and responses                     |
+| `key`                 | method + URL + params + headers hash | `(config) => string \| undefined`; `undefined` skips the cache for that request |
+| `provider`            | built-in memory LRU (100 entries) | Any object with `get` / `set` / `delete` / `clear` (sync or async), plus optional `keys` |
+
+- **What is stored:** only 2xx responses. Errors, request bodies, streams and data that `structuredClone` can't copy are never cached.
+- **Isolated data:** every response read from the cache gets its own copy of `data`, so changing it can't affect the cache or other callers.
+- **Credentials:** the key includes a hash of the request headers and `auth`, so requests made with different credentials never share an entry. Secrets never appear in the key text.
+- **Cache-Control:** a response with `no-store` or `no-cache` is not stored, and `max-age` shortens the `ttl`. A request sent with `Cache-Control: no-cache` skips the read and refreshes the entry; `no-store` skips both the read and the write.
+- **Per request:** `cache: false` bypasses the cache; `cache: { ttl: 5000 }` overrides the ttl.
+- **Failures:** a cache provider that throws never fails the request. The error is reported with `console.error`, and the request goes to the network.
+- **Instances:** each instance (including each `create()` child) has its own memory cache, unless you pass a `provider`.
+
+Managing the cache:
+
+```js
+await api.cache.invalidate("/products"); // /products, /products?page=2, /products/42 (not /products-old)
+await api.cache.invalidate(/\/users\//); // RegExp tested against keys
+await api.cache.invalidate((key) => key.startsWith("GET")); // predicate; resolves with the number removed
+await api.cache.delete(api.cache.key({ url: "/products" })); // one entry
+await api.cache.clear();
+```
+
+A custom provider, for example backed by `localStorage` or Redis:
+
+```js
+import { MemoryCache } from "@indra211/exios";
+
+const api = exios.create({ cache: { provider: new MemoryCache({ maxEntries: 500 }) } });
+// or: { get(key), set(key, entry), delete(key), clear(), keys?() }; entries are plain objects
+// { status, statusText, headers, data, storedAt, expiresAt }
+```
+
+`invalidate()` needs a provider with `keys()`; without one it rejects with `ERR_NOT_SUPPORT`.
 
 ## Behavior rules
 

@@ -11,7 +11,7 @@ export function defined<T extends object>(o: T | undefined): Partial<T> {
   return out;
 }
 
-function bad(name: string, value: unknown, rule: string): never {
+export function bad(name: string, value: unknown, rule: string): never {
   throw new ExiosError(
     `ERR_BAD_OPTION_VALUE: ${name} must be ${rule} (got ${String(value)})`,
     ExiosError.ERR_BAD_OPTION_VALUE,

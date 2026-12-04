@@ -1,7 +1,12 @@
-import { isCancel, isExiosError } from "../errors/ExiosError";
+import { isOneShotBody, whenBodyDone } from "../adapters/shared";
+import { combineSignals } from "../adapters/signals";
+import { ExiosError, isCancel, isExiosError } from "../errors/ExiosError";
 import { BreakerRegistry } from "../resilience/breaker";
 import type {
   BreakerState,
+  CacheConfig,
+  CacheEntry,
+  CacheProvider,
   ExiosDefaults,
   ExiosRequestConfig,
   ExiosResponse,
@@ -32,8 +37,20 @@ import {
   mergeConfig,
   resolveConfig,
 } from "./mergeConfig";
+import { InflightRequests } from "./dedupe";
+import {
+  cloneData,
+  keyFor,
+  keyURL,
+  MemoryCache,
+  parseCacheControl,
+  reportCacheError,
+  requestTarget,
+  resolveCache,
+  resolveDedupe,
+} from "./requestCache";
 import { createRequestId } from "./requestId";
-import { resolveBreaker } from "./resilienceConfig";
+import { bad, resolveBreaker } from "./resilienceConfig";
 
 type Cfg<D> = ExiosRequestConfig<D>;
 
@@ -58,6 +75,10 @@ export class Exios {
   breaker: { state(key: string): BreakerState; reset(key?: string): void };
   private readonly registry: BreakerRegistry;
   private readonly events = new EventHub();
+  private readonly memoryCache = new MemoryCache();
+  private readonly inflight = new InflightRequests();
+  /** The instance cache: `defaults.cache.provider`, or the built-in in-memory cache. */
+  cache: ExiosCache;
 
   constructor(defaults: ExiosDefaults) {
     this.defaults = defaults;
@@ -77,6 +98,54 @@ export class Exios {
     this.breaker = {
       state: (key) => this.registry.state(key),
       reset: (key) => this.registry.reset(key),
+    };
+    const provider = (): CacheProvider => {
+      const c = this.defaults.cache;
+      return (typeof c === "object" && c?.provider) || this.memoryCache;
+    };
+    this.cache = {
+      clear: async () => {
+        await provider().clear();
+      },
+      delete: async (key) => {
+        await provider().delete(key);
+      },
+      key: (cfg = {}) => {
+        const resolved = finalizeConfig(resolveConfig(mergeConfig(this.defaults, cfg)));
+        const c = resolveCache(resolved.cache) || resolveCache(true);
+        return c ? keyFor(resolved, c) : undefined;
+      },
+      invalidate: async (match) => {
+        const p = provider();
+        if (typeof p.keys !== "function")
+          throw new ExiosError(
+            "cache.invalidate needs a cache provider with keys()",
+            ExiosError.ERR_NOT_SUPPORT,
+          );
+        let test: (key: string) => boolean;
+        if (typeof match === "function") test = match;
+        else if (match instanceof RegExp) test = (k) => match.test(k);
+        else {
+          // A URL (resolved against baseURL): the entry for it and everything below it.
+          const target = requestTarget({ ...this.defaults, url: match, params: undefined });
+          const prefix = target.slice(target.indexOf(" ") + 1);
+          test = (k) => {
+            const u = keyURL(k);
+            return (
+              u !== undefined &&
+              (u === prefix || u.startsWith(prefix + "/") || u.startsWith(prefix + "?"))
+            );
+          };
+        }
+        let n = 0;
+        for (const k of [...(await p.keys())]) {
+          if (test(k)) {
+            await p.delete(k);
+            n++;
+          }
+        }
+        return n;
+      },
     };
   }
 
@@ -135,14 +204,127 @@ export class Exios {
     this.events.off(name, listener);
   }
 
-  /** Ids, correlation header, timing, error context and lifecycle events around dispatchRequest. */
+  /**
+   * After request interceptors: ids → cache read → dedupe → network → cache write.
+   * Cache hits and deduplicated followers make no network request and emit no lifecycle events.
+   */
   private async dispatch(config: InternalConfig): Promise<ExiosResponse> {
-    const requestId = (config.requestId ??= createRequestId());
-    const { correlationId } = config;
+    const start = Date.now();
+    config.requestId ??= createRequestId();
+    const totalTimeout = config.totalTimeout ?? 0;
+    if (typeof totalTimeout !== "number" || !(totalTimeout >= 0) || !Number.isFinite(totalTimeout))
+      bad("totalTimeout", totalTimeout, "a non-negative finite number");
+    const cacheCfg = resolveCache(config.cache);
+    const dedupeCfg = resolveDedupe(config.dedupe);
+
+    // Keys come from the request as the caller built it, before exios adds its own headers.
+    const cacheKey = cacheCfg ? keyFor(config, cacheCfg) : undefined;
+    const dedupeKey = dedupeCfg ? keyFor(config, dedupeCfg) : undefined;
+    const provider = cacheCfg ? (cacheCfg.provider ?? this.memoryCache) : undefined;
+    const reqCC =
+      cacheCfg && cacheCfg.respectCacheControl
+        ? parseCacheControl(config.headers["cache-control"])
+        : undefined;
+
+    if (cacheKey !== undefined && provider && !reqCC?.has("no-cache") && !reqCC?.has("no-store")) {
+      let entry: CacheEntry | undefined;
+      try {
+        entry = await provider.get(cacheKey);
+      } catch (e) {
+        reportCacheError("get", e);
+      }
+      if (entry && entry.expiresAt > Date.now()) {
+        const copy = cloneData(entry.data);
+        return this.localResponse(config, start, {
+          data: copy.value,
+          status: entry.status,
+          statusText: entry.statusText,
+          headers: { ...entry.headers },
+          request: null,
+          meta: { attempts: 0, cached: true },
+        });
+      }
+    }
+
     const header = config.correlationIdHeader?.toLowerCase();
     if (header && config.headers[header] === undefined)
-      config.headers = { ...config.headers, [header]: correlationId ?? requestId };
+      config.headers = { ...config.headers, [header]: config.correlationId ?? config.requestId };
 
+    const network = async (c: InternalConfig): Promise<ExiosResponse> => {
+      const response = await this.network(c, start, totalTimeout);
+      if (cacheKey !== undefined && provider && cacheCfg && !reqCC?.has("no-store"))
+        this.store(provider, cacheKey, response, cacheCfg);
+      return response;
+    };
+    if (dedupeKey === undefined) return network(config);
+
+    const { response, leader } = await this.inflight.join(dedupeKey, config, (signal) =>
+      network({ ...config, signal, cancelToken: undefined }),
+    );
+    if (leader) return response;
+    const copy = cloneData(response.data);
+    return this.localResponse(config, start, {
+      ...response,
+      data: copy.value,
+      headers: { ...response.headers },
+      meta: { attempts: response.meta.attempts, deduped: true },
+    });
+  }
+
+  /** A response made without a network request of its own (cache hit, deduplicated follower). */
+  private localResponse(
+    config: InternalConfig,
+    start: number,
+    r: Omit<ExiosResponse, "config">,
+  ): ExiosResponse {
+    r.meta.requestId = config.requestId;
+    if (config.correlationId !== undefined) r.meta.correlationId = config.correlationId;
+    r.meta.durationMs = Date.now() - start;
+    return { ...r, config };
+  }
+
+  /** Store a successful response; provider failures are reported, never thrown. */
+  private store(
+    provider: CacheProvider,
+    key: string,
+    response: ExiosResponse,
+    cfg: CacheConfig,
+  ): void {
+    if (response.status < 200 || response.status >= 300) return;
+    let ttl = cfg.ttl;
+    if (cfg.respectCacheControl) {
+      const cc = parseCacheControl(response.headers["cache-control"]);
+      if (cc.has("no-store") || cc.has("no-cache")) return;
+      const maxAge = Number(cc.get("max-age"));
+      if (cc.has("max-age") && Number.isFinite(maxAge)) ttl = Math.min(ttl, maxAge * 1000);
+    }
+    if (ttl <= 0) return;
+    const copy = cloneData(response.data); // the caller may mutate its own response.data
+    if (!copy.ok) return; // uncloneable data is never shared
+    const now = Date.now();
+    try {
+      const r = provider.set(key, {
+        status: response.status,
+        statusText: response.statusText,
+        headers: { ...response.headers },
+        data: copy.value,
+        storedAt: now,
+        expiresAt: now + ttl,
+      });
+      if (isThenable(r)) Promise.resolve(r).catch((e) => reportCacheError("set", e));
+    } catch (e) {
+      reportCacheError("set", e);
+    }
+  }
+
+  /** totalTimeout, timing, error context and lifecycle events around dispatchRequest. */
+  private async network(
+    config: InternalConfig,
+    start: number,
+    totalTimeout: number,
+  ): Promise<ExiosResponse> {
+    const requestId = config.requestId!;
+    const { correlationId, metadata } = config;
     const hub = this.events;
     const url = buildFullPath(config.baseURL, config.url, config.allowAbsoluteUrls);
     const base = (): RequestEventBase => ({
@@ -151,9 +333,9 @@ export class Exios {
       method: config.method,
       url,
       config,
+      metadata,
       timestamp: Date.now(),
     });
-    const start = Date.now();
     const observer: DispatchObserver = {
       onRetry: (o) =>
         hub.emit("retry", () => ({
@@ -167,6 +349,7 @@ export class Exios {
         if (TIMEOUT_CODES.has(error.code ?? ""))
           hub.emit("timeout", () => ({
             ...base(),
+            kind: "attempt",
             attempt,
             timeoutMs: config.timeout ?? 0,
             error,
@@ -174,9 +357,52 @@ export class Exios {
       },
     };
 
+    // totalTimeout: one timer for the whole logical request, joined with the caller's signal.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let totalFired = false;
+    let joined: ReturnType<typeof combineSignals> | undefined;
+    let dispatchConfig = config;
+    if (totalTimeout > 0) {
+      const ac = new AbortController();
+      timer = setTimeout(() => {
+        totalFired = true;
+        ac.abort(new Error("totalTimeout"));
+      }, totalTimeout);
+      joined = combineSignals(config.signal, ac.signal);
+      dispatchConfig = { ...config, signal: joined.signal };
+    }
+    let deferCleanup = false;
+
     hub.emit("request", base);
     try {
-      const response = await dispatchRequest(config, this.registry, observer);
+      let response: ExiosResponse;
+      try {
+        response = await dispatchRequest(dispatchConfig, this.registry, observer);
+      } catch (e) {
+        if (!totalFired || config.signal?.aborted || !isCancel(e)) throw e;
+        // Our timer aborted the request: report a timeout, not a cancellation.
+        const err = new ExiosError(
+          `total timeout of ${totalTimeout}ms exceeded`,
+          config.transitional?.clarifyTimeoutError ? ExiosError.ETIMEDOUT : ExiosError.ECONNABORTED,
+          config,
+          e.request,
+        );
+        err.cause = e;
+        err.meta.attempts = e.meta.attempts;
+        hub.emit("timeout", () => ({
+          ...base(),
+          kind: "total",
+          attempt: err.meta.attempts,
+          timeoutMs: totalTimeout,
+          error: err,
+        }));
+        throw err;
+      }
+      if (joined && isOneShotBody(response.data)) {
+        // The caller's signal must keep reaching a stream body after the headers.
+        response.data = whenBodyDone(response.data, joined.cleanup);
+        deferCleanup = true;
+      }
       const durationMs = Date.now() - start;
       const meta = response.meta;
       meta.requestId = requestId;
@@ -216,6 +442,9 @@ export class Exios {
         }));
       }
       throw e;
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+      if (joined && !deferCleanup) joined.cleanup();
     }
   }
 
@@ -372,9 +601,24 @@ const METHODS = [
   "patchForm",
 ] as const;
 
+/** `instance.cache`: manage the instance's cache provider. */
+export interface ExiosCache {
+  /** Remove every entry. */
+  clear(): Promise<void>;
+  /** Remove one entry by key. */
+  delete(key: string): Promise<void>;
+  /** The default cache key a request config would get (undefined if it is not cacheable). */
+  key(config?: ExiosRequestConfig): string | undefined;
+  /**
+   * Remove entries: a URL (resolved against baseURL; the URL itself, its query variants and sub-paths),
+   * a RegExp tested against keys, or a predicate. Resolves with the number removed.
+   */
+  invalidate(match: string | RegExp | ((key: string) => boolean)): Promise<number>;
+}
+
 export interface ExiosStatic extends Pick<
   Exios,
-  (typeof METHODS)[number] | "defaults" | "interceptors" | "breaker"
+  (typeof METHODS)[number] | "defaults" | "interceptors" | "breaker" | "cache"
 > {
   <T = any, R = ExiosResponse<T>, D = any>(
     config: ExiosRequestConfig<D>,
@@ -418,6 +662,9 @@ function detachDefaults(d: ExiosRequestConfig): ExiosDefaults {
     "fetchOptions",
     "auth",
     "breaker",
+    "metadata",
+    "cache",
+    "dedupe",
   ] as const) {
     if (isPlainObject(out[k])) out[k] = { ...out[k] };
   }
@@ -451,6 +698,7 @@ export function createInstance(defaults: ExiosDefaults): ExiosStatic {
   });
   instance.interceptors = context.interceptors;
   instance.breaker = context.breaker;
+  instance.cache = context.cache;
   instance.create = (cfg?: ExiosRequestConfig) =>
     createInstance(detachDefaults(mergeConfig(context.defaults, cfg)));
   return instance;

@@ -14,6 +14,8 @@ export interface RequestEventBase {
   /** baseURL + url, without the serialized `params`. */
   url: string;
   config: InternalConfig;
+  /** `config.metadata`, for convenience. */
+  metadata?: Record<string, unknown>;
   /** `Date.now()` when the event was emitted. */
   timestamp: number;
 }
@@ -48,6 +50,8 @@ export interface RetryEvent extends RequestEventBase {
 }
 
 export interface TimeoutEvent extends RequestEventBase {
+  /** "attempt": one attempt hit `timeout` (it may be retried). "total": `totalTimeout` ended the request. */
+  kind: "attempt" | "total";
   attempt: number;
   timeoutMs: number;
   error: ExiosError;

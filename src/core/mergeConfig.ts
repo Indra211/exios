@@ -19,7 +19,14 @@ const isPlainObject = (v: unknown): v is AnyObj => {
 };
 const isBucket = (k: string) =>
   (HEADER_BUCKETS as readonly string[]).includes(k.toLowerCase());
-const SHALLOW_MERGE = new Set(["auth", "transitional", "fetchOptions"]);
+const SHALLOW_MERGE = new Set([
+  "auth",
+  "transitional",
+  "fetchOptions",
+  "metadata",
+  "cache",
+  "dedupe",
+]);
 
 /** Set k on target, replacing any existing key that differs only by case. */
 function setCI(target: AnyObj, k: string, v: unknown): void {
