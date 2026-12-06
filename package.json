@@ -12,7 +12,8 @@
   },
   "homepage": "https://github.com/Indra211/exios#readme",
   "author": {
-    "email": "work.indrasena@outlook.com"
+    "email": "work.indrasena@outlook.com",
+    "name": "Indrasena Reddy"
   },
   "type": "module",
   "sideEffects": false,
