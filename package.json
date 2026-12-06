@@ -3,6 +3,14 @@
   "version": "3.3.0",
   "description": "Zero-dependency axios-compatible HTTP client (XHR in browsers, Node http in Node, fetch fallback) with retry and a circuit breaker.",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Indra211/exios.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Indra211/exios/issues"
+  },
+  "homepage": "https://github.com/Indra211/exios#readme",
   "author": {
     "email": "work.indrasena@outlook.com"
   },

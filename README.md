@@ -515,6 +515,10 @@ Real Safari is driven by macOS's built-in `safaridriver`. It does not work yet: 
 2. Settings > Developer > tick "Allow remote automation".
 3. In a terminal: `safaridriver --enable` (asks for your password).
 
+## Issues and contributions
+
+Found a bug or want a feature? [Open an issue](https://github.com/Indra211/exios/issues) with the exios version, your runtime (Node, browser, Deno, ...) and a small example. Pull requests are welcome: fork [the repository](https://github.com/Indra211/exios), make your change on a branch, and open a pull request against `main`.
+
 ## Author
 
 Questions, bugs or ideas: [work.indrasena@outlook.com](mailto:work.indrasena@outlook.com)
