@@ -1,6 +1,6 @@
 import { ExiosError } from "../../errors/ExiosError";
 import type { InternalConfig, ProgressEvent } from "../../types";
-import { createProgress, decodeText } from "../shared";
+import { createProgress, decodeText, readAsPlatformText } from "../shared";
 
 function convert(
   res: Response,
@@ -39,6 +39,8 @@ export async function readBody(
       case "formData":
         return res.formData();
       default:
+        // Without TextDecoder, let the platform decode (React Native's fetch may lack arrayBuffer()).
+        if (readAsPlatformText(config)) return res.text();
         return res.arrayBuffer().then((b) => decodeText(new Uint8Array(b), config));
     }
   }

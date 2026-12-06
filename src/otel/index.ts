@@ -4,11 +4,12 @@
 import exios from "@indra211/exios";
 import type { ExiosPlugin, ExiosResponse, InternalConfig } from "@indra211/exios";
 import { INTERNALS, type Internals } from "../core/internals";
+import type { UrlParts } from "../core/url";
 
 const core = (exios as unknown as Record<symbol, Internals | undefined>)[INTERNALS];
 if (!core)
   throw new Error("@indra211/exios/otel: the installed @indra211/exios is too old (needs 3.3.0 or newer)");
-const { buildFullPath, buildURL, createRequestId, redactURL } = core;
+const { buildFullPath, buildURL, createRequestId, parseUrl, redactURL } = core;
 
 /** Same shape as `AttributeValue` in @opentelemetry/api (homogeneous arrays). */
 type AttributeValue =
@@ -228,16 +229,12 @@ export function createOtelPlugin(options: OtelPluginOptions): ExiosPlugin {
   };
 }
 
-function parseURL(url: string): URL | undefined {
-  try {
-    const base = typeof location !== "undefined" ? location.href : undefined;
-    return base === undefined ? new URL(url) : new URL(url, base);
-  } catch {
-    return undefined;
-  }
+function parseURL(url: string): UrlParts | undefined {
+  const base = typeof location !== "undefined" ? location.href : undefined;
+  return parseUrl(url, base);
 }
 
-function propagationRule(rule: OtelPluginOptions["propagate"]): (url: string, target?: URL) => boolean {
+function propagationRule(rule: OtelPluginOptions["propagate"]): (url: string, target?: UrlParts) => boolean {
   if (rule === false) return () => false;
   if (rule === true) return () => true;
   if (typeof rule === "function") return rule;

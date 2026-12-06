@@ -6,6 +6,7 @@ import {
   abortError,
   createProgress,
   decodeText,
+  readAsPlatformText,
   finishResponse,
   isWebStream,
   prepareRequest,
@@ -96,7 +97,10 @@ export function xhrAdapter(config: InternalConfig): Promise<ExiosResponse> {
     xhr.timeout = config.timeout ?? 0;
     xhr.withCredentials = !!config.withCredentials;
     const type = config.responseType;
-    xhr.responseType = type === "blob" || type === "formData" ? "blob" : "arraybuffer";
+    // Text is read as bytes and decoded with `responseEncoding`; without TextDecoder (some React Native
+    // versions) the platform decodes it instead.
+    const platformText = type !== "blob" && type !== "formData" && type !== "arraybuffer" && readAsPlatformText(config);
+    xhr.responseType = type === "blob" || type === "formData" ? "blob" : platformText ? "text" : "arraybuffer";
 
     try {
       for (const [k, v] of Object.entries(headers)) {
@@ -184,6 +188,8 @@ export function xhrAdapter(config: InternalConfig): Promise<ExiosResponse> {
             data = await new Response(data as Blob, {
               headers: { "content-type": resHeaders["content-type"] ?? "" },
             }).formData();
+          } else if (platformText) {
+            data = xhr.responseText;
           } else if (type !== "blob" && type !== "arraybuffer") {
             data = decodeText(new Uint8Array(data as ArrayBuffer), config);
           }

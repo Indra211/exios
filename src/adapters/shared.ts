@@ -1,5 +1,6 @@
 // Pieces every adapter shares, so xhr / http / fetch build identical requests and responses.
 import { buildFullPath, buildURL } from "../core/buildURL";
+import { base64, hasTextDecoder, isUtf8Label, utf8Decode, utf8Encode, utf8Length } from "../core/utf8";
 import { runTransforms } from "../core/transforms";
 import { CanceledError, ExiosError } from "../errors/ExiosError";
 import type { ExiosResponse, InternalConfig, ProgressEvent } from "../types";
@@ -18,19 +19,16 @@ export interface PreparedRequest {
 }
 
 function basicAuth(auth: { username: string; password: string }): string {
-  const bytes = new TextEncoder().encode(`${auth.username}:${auth.password}`);
-  let bin = "";
-  for (const b of bytes) bin += String.fromCharCode(b);
-  return `Basic ${btoa(bin)}`;
+  return `Basic ${base64(utf8Encode(`${auth.username}:${auth.password}`))}`;
 }
 
 export function bodyLength(body: unknown): number | undefined {
-  if (typeof body === "string") return new TextEncoder().encode(body).byteLength;
+  if (typeof body === "string") return utf8Length(body);
   if (typeof Blob !== "undefined" && body instanceof Blob) return body.size;
   if (body instanceof ArrayBuffer) return body.byteLength;
   if (ArrayBuffer.isView(body)) return body.byteLength;
   if (typeof URLSearchParams !== "undefined" && body instanceof URLSearchParams)
-    return new TextEncoder().encode(body.toString()).byteLength;
+    return utf8Length(body.toString());
   return undefined;
 }
 
@@ -121,7 +119,17 @@ export function prepareRequest(config: InternalConfig): PreparedRequest {
 
 /** Decode response bytes with `responseEncoding` (default UTF-8). */
 export function decodeText(bytes: Uint8Array, config: InternalConfig): string {
+  // Without TextDecoder (some React Native versions) only UTF-8 is decoded, by a built-in fallback.
+  if (!hasTextDecoder()) return utf8Decode(bytes);
   return new TextDecoder(config.responseEncoding ?? "utf-8").decode(bytes);
+}
+
+/**
+ * True when a text response can be read as text by the platform (XHR `responseType: 'text'`, fetch
+ * `res.text()`) instead of as bytes: used where TextDecoder is missing, since those decode UTF-8 natively.
+ */
+export function readAsPlatformText(config: InternalConfig): boolean {
+  return !hasTextDecoder() && isUtf8Label(config.responseEncoding);
 }
 
 /** Throws ERR_BAD_OPTION_VALUE for an encoding label TextDecoder does not know. */
@@ -129,7 +137,8 @@ export function assertEncoding(config: InternalConfig): void {
   const enc = config.responseEncoding;
   if (enc === undefined) return;
   try {
-    new TextDecoder(enc);
+    if (hasTextDecoder()) new TextDecoder(enc);
+    else if (!isUtf8Label(enc)) throw new RangeError(enc); // the fallback decoder knows UTF-8 only
   } catch {
     throw new ExiosError(
       `Unsupported responseEncoding: ${enc}`,

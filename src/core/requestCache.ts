@@ -233,14 +233,63 @@ export function parseCacheControl(value: unknown): Map<string, string | true> {
 /** structuredClone when possible; `ok: false` when the value cannot be cloned. */
 export function cloneData(data: unknown): { ok: boolean; value: unknown } {
   if (data === null || typeof data !== "object") return { ok: true, value: data };
-  if (typeof structuredClone !== "function") return { ok: false, value: data };
   // structuredClone silently turns class instances into plain objects: refuse instead.
   if (!clonesFaithfully(data, new Set())) return { ok: false, value: data };
   try {
-    return { ok: true, value: structuredClone(data) };
+    if (typeof structuredClone === "function") return { ok: true, value: structuredClone(data) };
+    return { ok: true, value: manualClone(data, new Map()) }; // e.g. React Native (no structuredClone)
   } catch {
     return { ok: false, value: data };
   }
+}
+
+/**
+ * Deep copy of the values `clonesFaithfully` accepts, for runtimes without structuredClone. Blobs are
+ * immutable, so they are shared; FormData (mutable, not copyable here) throws, so it is not cached.
+ */
+function manualClone(v: unknown, seen: Map<object, unknown>): unknown {
+  if (v === null || typeof v !== "object") return v;
+  if (seen.has(v)) return seen.get(v);
+  const p = proto(v);
+  if (Array.isArray(v)) {
+    const out: unknown[] = [];
+    seen.set(v, out);
+    for (const x of v) out.push(manualClone(x, seen));
+    return out;
+  }
+  if (v instanceof Map) {
+    const out = new Map();
+    seen.set(v, out);
+    for (const [k, x] of v) out.set(manualClone(k, seen), manualClone(x, seen));
+    return out;
+  }
+  if (v instanceof Set) {
+    const out = new Set();
+    seen.set(v, out);
+    for (const x of v) out.add(manualClone(x, seen));
+    return out;
+  }
+  if (p === Date.prototype) return new Date((v as Date).getTime());
+  if (p === RegExp.prototype) return new RegExp((v as RegExp).source, (v as RegExp).flags);
+  if (p === ArrayBuffer.prototype) return (v as ArrayBuffer).slice(0);
+  if (ArrayBuffer.isView(v)) {
+    const buf = v.buffer.slice(v.byteOffset, v.byteOffset + v.byteLength);
+    const C = v.constructor as new (b: ArrayBufferLike) => unknown;
+    return new C(buf);
+  }
+  if (isType(v, "Blob")) return v;
+  if (p === Object.prototype || p === null) {
+    const out: Record<string, unknown> = p === null ? Object.create(null) : {};
+    seen.set(v, out);
+    for (const [k, x] of Object.entries(v as Record<string, unknown>)) {
+      const value = manualClone(x, seen);
+      // An own "__proto__" key (JSON.parse makes those) must stay a key, not become the prototype.
+      if (k === "__proto__") Object.defineProperty(out, k, { value, enumerable: true, writable: true, configurable: true });
+      else out[k] = value;
+    }
+    return out;
+  }
+  throw new TypeError("not cloneable"); // FormData and anything unexpected
 }
 
 const proto = (v: object) => Object.getPrototypeOf(v);

@@ -9,6 +9,7 @@ import type {
   Method,
 } from "@indra211/exios";
 import { INTERNALS, type Internals } from "../core/internals";
+import { utf8Encode } from "../core/utf8";
 
 const core = (exios as unknown as Record<symbol, Internals | undefined>)[INTERNALS];
 if (!core)
@@ -324,7 +325,10 @@ function toRaw(
     h["content-type"] ??= "application/json";
   }
   if (typeof body === "string") {
-    if (config.responseType === "arraybuffer") body = new TextEncoder().encode(body).buffer;
+    if (config.responseType === "arraybuffer") {
+      const bytes = utf8Encode(body);
+      body = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+    }
     else if (config.responseType === "blob" && typeof Blob !== "undefined")
       body = new Blob([body], h["content-type"] ? { type: h["content-type"] } : {});
   }

@@ -1,4 +1,5 @@
 import { CanceledError, ExiosError, isExiosError } from "../errors/ExiosError";
+import { parseUrl } from "./url";
 import { resolveAdapter } from "../adapters/registry";
 import { abortError, isOneShotBody as isStreamBody, whenBodyDone } from "../adapters/shared";
 import { combineSignals } from "../adapters/signals";
@@ -22,14 +23,8 @@ export function defaultBreakerKey(config: InternalConfig): string {
     config.url,
     config.allowAbsoluteUrls,
   );
-  try {
-    return new URL(
-      full,
-      (globalThis as { location?: { href?: string } }).location?.href,
-    ).origin;
-  } catch {
-    return full;
-  }
+  const parsed = parseUrl(full, (globalThis as { location?: { href?: string } }).location?.href);
+  return parsed && parsed.origin !== "null" ? parsed.origin : full;
 }
 
 /** Internal per-request observer (instance events). Every hook is optional and must not throw. */

@@ -47,6 +47,7 @@
   "sideEffects": false,
   "main": "./dist/index.node.cjs",
   "module": "./dist/index.js",
+  "react-native": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "typesVersions": {
     "*": {
@@ -60,6 +61,16 @@
   },
   "exports": {
     ".": {
+      "react-native": {
+        "import": {
+          "types": "./dist/index.d.ts",
+          "default": "./dist/index.js"
+        },
+        "require": {
+          "types": "./dist/index.d.cts",
+          "default": "./dist/index.cjs"
+        }
+      },
       "deno": {
         "import": {
           "types": "./dist/index.d.ts",

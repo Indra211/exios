@@ -59,31 +59,30 @@ export const SENSITIVE_QUERY_PARAMS: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * Log-safe URL: `user:password@` is removed and credential-like query values are redacted. Relative
- * URLs stay relative. Anything that does not parse is returned without its query string.
+ * Log-safe URL: `user:password@` is removed and credential-like query values are redacted. Plain string
+ * work (no `URL`, which is incomplete on React Native); every other character is kept as written.
  */
 export function redactURL(url: string): string {
-  const absolute = /^[a-z][a-z\d+\-.]*:\/\//i.test(url);
-  let u: URL;
-  try {
-    u = absolute ? new URL(url) : new URL(url, "http://exios.invalid");
-  } catch {
-    const q = url.indexOf("?");
-    return q === -1 ? url : url.slice(0, q);
-  }
-  u.username = "";
-  u.password = "";
-  let changed = false;
-  const params = new URLSearchParams(u.search);
-  for (const k of new Set(params.keys()))
-    if (SENSITIVE_QUERY_PARAMS.has(k.toLowerCase())) {
-      params.set(k, REDACTED);
-      changed = true;
-    }
-  if (changed) u.search = params.toString().replaceAll("%5BREDACTED%5D", REDACTED);
-  if (absolute) return u.href;
-  // Relative: keep exactly the path the caller wrote (only the query may have changed).
-  const q = url.indexOf("?");
-  const path = q === -1 ? url : url.slice(0, q);
-  return changed ? path + u.search : url;
+  let out = url.replace(/^([a-z][a-z\d+\-.]*:\/\/)[^/?#@]*@/i, "$1");
+  const q = out.indexOf("?");
+  if (q === -1) return out;
+  const h = out.indexOf("#", q);
+  const end = h === -1 ? out.length : h;
+  const query = out
+    .slice(q + 1, end)
+    .split("&")
+    .map((pair) => {
+      const eq = pair.indexOf("=");
+      const rawKey = eq === -1 ? pair : pair.slice(0, eq);
+      let key = rawKey;
+      try {
+        key = decodeURIComponent(rawKey.replace(/\+/g, " "));
+      } catch {
+        // keep the raw key
+      }
+      return SENSITIVE_QUERY_PARAMS.has(key.toLowerCase()) ? `${rawKey}=${REDACTED}` : pair;
+    })
+    .join("&");
+  out = out.slice(0, q + 1) + query + out.slice(end);
+  return out;
 }

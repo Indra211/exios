@@ -2,6 +2,7 @@ import { abortError, finishResponse, prepareRequest } from "../adapters/shared";
 import { buildFullPath, buildURL } from "./buildURL";
 import { redactURL } from "./redact";
 import { createRequestId } from "./requestId";
+import { parseUrl } from "./url";
 
 /**
  * Helpers that the `@indra211/exios/testing` and `/otel` entries need from the very build the
@@ -16,6 +17,7 @@ export const internals = {
   buildURL,
   createRequestId,
   finishResponse,
+  parseUrl,
   prepareRequest,
   redactURL,
 };

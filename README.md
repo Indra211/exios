@@ -62,6 +62,8 @@ The API surface matches axios: `exios(config)`, `exios(url, config)`, `exios.req
 
 The default is `adapter: ['xhr', 'http', 'fetch']`: the first one available wins. Force one with `adapter: 'fetch'` (or pass your own `(config) => Promise<response>` function). Asking for an adapter the runtime does not have rejects with `ERR_NOT_SUPPORT`. `package.json` export conditions pick the build automatically: `node` gets the Node build (with `http`); `browser`, `deno`, `workerd` and `edge-light` get the browser build (no `node:*` imports).
 
+**React Native:** Metro picks the browser build (through the `react-native` export condition), and requests use React Native's `XMLHttpRequest` (or `fetch` with `adapter: 'fetch'`). Where the platform lacks `TextEncoder`, `TextDecoder`, `structuredClone`, `btoa` or a complete `URL`, exios falls back to built-in code, so JSON, request bodies, `auth`, the cache and the circuit breaker work without polyfills. Without `TextDecoder`, `responseEncoding` supports UTF-8 only (other encodings reject with `ERR_BAD_OPTION_VALUE`). `responseType: 'stream'` and upload progress depend on what your React Native version's networking supports.
+
 Retry, the circuit breaker, interceptors, timeouts, cancellation and error codes behave the same on every adapter. `response.request` is the `XMLHttpRequest`, `ClientRequest` or `Request` that was sent; on the `http` adapter `response.request.responseURL` is the final URL after redirects.
 
 With `responseType: 'stream'`, `timeout` covers only getting the response, not reading the stream; aborting `signal` (or a `cancelToken`) after the response resolved still stops the stream with a `CanceledError`. A stream body from an attempt that is retried is cancelled.
